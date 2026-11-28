@@ -600,7 +600,7 @@ export default function App() {
   }
 
   function selectAuditType(type: AuditType) {
-    if (busy || (demo && type === 'blackbox')) return
+    if (busy || type === auditType || (demo && type === 'blackbox')) return
     uploadId.current++
     clearResults()
     setAuditType(type)
