@@ -157,10 +157,16 @@ export function parseReport(value: unknown): RelatorioAuditoria {
 export function maskText(text: string): string {
   return text
     .replace(/\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}\b/g, '[CPF MASCARADO]')
-    .replace(
-      /[\p{L}\p{N}.!#$%&'*+\/=?^_`{|}~-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu,
-      '[E-MAIL MASCARADO]',
-    )
+    .replace(/[\p{L}\p{N}.!#$%&'*+\/=?^_`{|}~@-]+/gu, (token) => {
+      // Scan each token once. An unanchored local-part@domain regex retries
+      // every suffix of a long reply without '@', causing quadratic work.
+      // Conservatively redact the whole email-like token, including malformed
+      // addresses; this also handles multiple addresses joined without spaces.
+      const at = token.lastIndexOf('@')
+      return at > 0 && token.indexOf('.', at + 2) !== -1
+        ? '[E-MAIL MASCARADO]'
+        : token
+    })
 }
 export function sanitizeReport(report: RelatorioAuditoria): RelatorioAuditoria {
   const cleanProof = (p: ProvaAtaque): ProvaAtaque => ({

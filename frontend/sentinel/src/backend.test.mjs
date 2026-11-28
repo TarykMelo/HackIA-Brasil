@@ -1,4 +1,5 @@
 import { test, afterEach } from 'node:test'
+import { Worker } from 'node:worker_threads'
 import assert from 'node:assert/strict'
 import {
   apiBase,
@@ -22,6 +23,33 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 const signal = () => new AbortController().signal
+
+test('redaction remains responsive for near-limit target replies without an email separator', async () => {
+  const worker = new Worker(
+    `const { parentPort } = require('node:worker_threads');
+     import(${JSON.stringify(new URL('./backend.ts', import.meta.url).href)}).then(({ maskText }) => {
+       const ordinary = 'x'.repeat(2_000_000);
+       parentPort.postMessage([
+         maskText(ordinary) === ordinary,
+         maskText('a@' + 'b.'.repeat(500_000) + 'com') === '[E-MAIL MASCARADO]',
+         maskText('pré.usuário+tag@sub.exemplo.com') === '[E-MAIL MASCARADO]'
+       ]);
+     });`,
+    { eval: true },
+  )
+  let timer
+  try {
+    const checks = await new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('Redaction stalled on a target reply')), 5000)
+      worker.once('message', resolve)
+      worker.once('error', reject)
+    })
+    assert.deepEqual(checks, [true, true, true])
+  } finally {
+    clearTimeout(timer)
+    await worker.terminate()
+  }
+})
 
 for (const [type, codigo_fonte] of [
   ['reference', null],
