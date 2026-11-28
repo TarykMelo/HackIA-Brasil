@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Activity,
@@ -61,7 +61,7 @@ import type { DiffRow } from './diff'
 import { exportPdf } from './export'
 import { readSession, saveSession } from './session'
 import type { Log } from './session'
-import './style.css'
+import { RouteLink } from './RouteLink'
 
 const stages = [
   {
@@ -167,7 +167,7 @@ function Code({
   )
 }
 
-export default function App() {
+export default function App({ active }: { active: boolean }) {
   const [saved] = useState(readSession)
   const [recoveryAvailable, setRecoveryAvailable] = useState(true)
   const [state, setState] = useState<State>(
@@ -245,15 +245,18 @@ export default function App() {
 
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
-    if (follow && terminal.current)
+    if (active && follow && terminal.current)
       terminal.current.scrollTop = terminal.current.scrollHeight
-  }, [logs, follow])
-  useEffect(() => {
-    if (modal) {
+  }, [active, logs, follow])
+  useLayoutEffect(() => {
+    if (modal && active) {
       modalOpenedAt.current = performance.now()
       dialog.current?.showModal()
-    } else dialog.current?.close()
-  }, [modal])
+    } else {
+      dialog.current?.close()
+      if (modal) setModal(null)
+    }
+  }, [active, modal])
   useEffect(() => {
     if (!notice) return
     const timer = setTimeout(() => setNotice(''), 4000)
@@ -492,9 +495,9 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="rail" aria-label="Navegação principal">
-        <a className="rail-logo" href="/" aria-label="Sentinel — apresentação">
+        <RouteLink className="rail-logo" href="/" aria-label="Sentinel — apresentação">
           <ShieldCheck size={28} strokeWidth={1.6} />
-        </a>
+        </RouteLink>
         <div className="rail-nav">
           <button
             className="rail-button selected"
@@ -530,11 +533,11 @@ export default function App() {
 
       <div className="workspace">
         <header className="topbar">
-          <a href="/" className="wordmark" aria-label="Sentinel — voltar à apresentação">
+          <RouteLink href="/" className="wordmark" aria-label="Sentinel — voltar à apresentação">
             sentinel
             <span className="brand-divider" />
             <span className="brand-label">APPSEC AGENT</span>
-          </a>
+          </RouteLink>
           <div className="topbar-right">
             <button
               className="icon-button mobile-help"
@@ -568,7 +571,7 @@ export default function App() {
           </div>
         </header>
 
-        <main>
+        <main tabIndex={-1}>
           <div className="breadcrumb">
             Área de trabalho <ChevronRight size={12} />
             <span>Auditoria de agentes</span>

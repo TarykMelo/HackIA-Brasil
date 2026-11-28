@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, X } from 'lucide-react'
+import { RouteLink } from '../RouteLink'
 
 const stages = [
   { title: 'Ataque controlado', message: 'Lendo um cenário fictício.' },
@@ -56,10 +57,10 @@ export function DemoDialog({
           Iniciar demonstração
           <ArrowRight className="icon" aria-hidden="true" />
         </button>
-        <a className="btn btn--outline btn--large" href="/auditoria">
+        <RouteLink className="btn btn--outline btn--large" href="/auditoria">
           Abrir dashboard
           <ArrowRight className="icon" aria-hidden="true" />
-        </a>
+        </RouteLink>
       </div>
       <dialog
         className="demo"

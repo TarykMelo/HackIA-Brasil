@@ -14,7 +14,6 @@ import {
   Target,
 } from 'lucide-react'
 import { DemoDialog } from './DemoDialog'
-import './landing.css'
 
 const logo = new URL('./assets/logo.svg', import.meta.url).href
 const telemetry = new URL('./assets/telemetria.svg', import.meta.url).href
