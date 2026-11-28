@@ -60,6 +60,7 @@ import {
 } from './backend'
 import type { AuditType } from './backend'
 import { BackendEvidence } from './BackendEvidence'
+import { BackendHealthCheck } from './BackendHealthCheck'
 import type { Log } from './session'
 import { RouteLink } from './RouteLink'
 import type { AuditEntry } from './landing/AuditActions'
@@ -2120,22 +2121,7 @@ export default function App({
               </span>
               <Radio size={19} />
             </label>
-            <label className="field-label" htmlFor="backend">
-              URL base do back-end
-            </label>
-            <input
-              id="backend"
-              name="backend"
-              className="text-input"
-              type="url"
-              placeholder="https://seu-backend.exemplo.com"
-              defaultValue={backend || window.location.origin}
-            />
-            <p className="field-hint">
-              Em desenvolvimento, use a própria origem do dashboard com o proxy
-              Vite. Para outra origem, o backend precisa permitir CORS. Sem
-              chaves na URL.
-            </p>
+            <BackendHealthCheck defaultUrl={backend || window.location.origin} />
             <details className="contract">
               <summary>
                 Contrato de integração

@@ -29,11 +29,13 @@ Clique em **Auditar Agente** para executar uma demo de aproximadamente 23 segund
 
 ## Conectar o backend real
 
+Em **Configurações → Verificar conexão**, o dashboard consulta apenas `GET /health` na URL configurada. A verificação não envia código, não executa auditoria e não valida o funcionamento do motor.
+
 Nas configurações, selecione **Back-end real** e informe a URL base do **auditor**, diferente da URL do **alvo**. Remotos exigem HTTPS; HTTP só é aceito em localhost, 127.0.0.1 e ::1. Credenciais, query string e fragmento são rejeitados. Um dashboard HTTPS não pode chamar um backend HTTP diretamente.
 
 ### Desenvolvimento sem CORS
 
-O servidor **Vite de desenvolvimento** encaminha /api e /target para http://127.0.0.1:8000. Use a própria origem do dashboard como URL do backend, por exemplo **http://localhost:5173**. Para mudar o destino:
+O servidor **Vite de desenvolvimento** encaminha `/health`, `/api` e `/target` para http://127.0.0.1:8000. Use a própria origem do dashboard como URL do backend, por exemplo **http://localhost:5173**. Para mudar o destino:
 
 ```sh
 SENTINEL_BACKEND_URL=http://127.0.0.1:9000 npm run dev
