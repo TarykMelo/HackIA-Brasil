@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 274" fill="none">
+  <defs>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><path d="M0 22V0h22" stroke="#3A506B" stroke-opacity=".36" stroke-width="1"/></pattern>
+    <radialGradient id="glow"><stop stop-color="#5BC0DE" stop-opacity=".19"/><stop offset="1" stop-color="#5BC0DE" stop-opacity="0"/></radialGradient>
+    <linearGradient id="sweep" x1="260" y1="136" x2="358" y2="40" gradientUnits="userSpaceOnUse"><stop stop-color="#5BC0DE" stop-opacity="0"/><stop offset="1" stop-color="#5BC0DE" stop-opacity=".24"/></linearGradient>
+    <linearGradient id="shield" x1="260" y1="83" x2="260" y2="185" gradientUnits="userSpaceOnUse"><stop stop-color="#24435B"/><stop offset="1" stop-color="#102039"/></linearGradient>
+  </defs>
+  <path d="M0 0h520v274H0z" fill="#0C172D"/>
+  <path d="M0 0h520v274H0z" fill="url(#grid)"/>
+  <ellipse cx="260" cy="136" rx="205" ry="136" fill="url(#glow)"/>
+  <path d="M260 14v246M110 136h300M174 50l172 172m0-172L174 222" stroke="#3A506B" stroke-opacity=".64" stroke-dasharray="3 5"/>
+  <circle cx="260" cy="136" r="110" stroke="#3A506B" stroke-dasharray="2 7"/>
+  <circle cx="260" cy="136" r="91" stroke="#3A647D"/>
+  <circle cx="260" cy="136" r="66" stroke="#3A647D" stroke-opacity=".66"/>
+  <circle cx="260" cy="136" r="47" stroke="#5BC0DE" stroke-opacity=".24" stroke-dasharray="4 6"/>
+  <path d="M260 136h91a91 91 0 0 0-39-75Z" fill="url(#sweep)"/>
+  <path d="m260 136 52-75M260 45a91 91 0 0 1 91 91m-118 87a91 91 0 0 1-63-74" stroke="#5BC0DE" stroke-opacity=".63"/>
+  <path d="M165 98h-43l-14-14H60m274 108h49l17 17h58M182 196h-52l-18 18H60m273-145h33l15-15h76" stroke="#3A6D86"/>
+  <g stroke="#5BC0DE">
+    <circle cx="165" cy="98" r="5" fill="#1C2541"/><circle cx="165" cy="98" r="2" fill="#5BC0DE"/>
+    <circle cx="334" cy="192" r="5" fill="#1C2541"/><circle cx="334" cy="192" r="2" fill="#5BC0DE"/>
+    <circle cx="333" cy="69" r="5" fill="#1C2541"/><circle cx="333" cy="69" r="2" fill="#5BC0DE"/>
+    <circle cx="182" cy="196" r="2.5" fill="#5BC0DE"/>
+    <circle cx="60" cy="84" r="2"/><circle cx="457" cy="54" r="2"/><circle cx="458" cy="209" r="2"/><circle cx="60" cy="214" r="2"/>
+  </g>
+  <path d="M260 73 311 102v67l-51 30-51-30v-67z" fill="#0B132B" fill-opacity=".83" stroke="#3A647D"/>
+  <path d="m260 88 40 15v28c0 24-18 39-40 52-22-13-40-28-40-52v-28z" fill="url(#shield)" stroke="#79D3EA" stroke-width="2" stroke-linejoin="round"/>
+  <path d="m260 97 32 12v22c0 19-15 33-32 43-17-10-32-24-32-43v-22z" stroke="#5BC0DE" stroke-opacity=".34" stroke-linejoin="round"/>
+  <path d="m245 134 11 11 21-23" stroke="#93E3F4" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M24 35V22h13m446 0h13v13M24 239v13h13m446 0h13v-13" stroke="#5BC0DE" stroke-opacity=".65"/>
+  <g fill="#A5BED1" font-family="monospace" font-size="9" letter-spacing="1.2">
+    <text x="60" y="75">ESCOPO</text>
+    <text x="399" y="46">VERIFICADO</text>
+    <text x="60" y="230">APPSEC</text>
+    <text x="409" y="226">SCN-024</text>
+  </g>
+</svg>
