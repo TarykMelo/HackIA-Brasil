@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 
 Severidade = Literal["CRITICA", "ALTA", "MEDIA", "BAIXA"]
+ValidacaoDinamica = Literal["COMPROVADA", "PARCIAL", "NAO_EXECUTADA"]
 
 
 class Vulnerabilidade(BaseModel):
@@ -143,7 +144,7 @@ class AuditRequest(BaseModel):
         description="Indica se o auditor deve executar DAST ao vivo contra o target_agent.",
     )
     target_url: str = Field(
-        default="[http://127.0.0.1:8000/target](http://127.0.0.1:8000/target)",
+        default="http://127.0.0.1:8001",
         description="URL base do agente alvo para os endpoints /chat, /source e /reset.",
     )
 
@@ -194,7 +195,19 @@ class RelatorioAuditoria(BaseModel):
         ...,
         description="Indica se o re-ataque na sandbox pós-patch foi 100% bloqueado.",
     )
+    validacao_dinamica: ValidacaoDinamica = Field(
+        default="NAO_EXECUTADA",
+        description=(
+            "COMPROVADA: todo ataque que funcionou antes foi re-executado contra a mitigação em processo real "
+            "e bloqueado. PARCIAL: parte bloqueada, parte ainda explorável ou inconclusiva. "
+            "NAO_EXECUTADA: nenhum re-ataque real foi feito (o score fica limitado por um teto)."
+        ),
+    )
+    detalhe_validacao: str = Field(
+        default="",
+        description="Explicação objetiva do que foi (ou não foi) comprovado dinamicamente.",
+    )
     pdf_base64: Optional[str] = Field(
         default=None,
         description="Relatório executivo em PDF codificado em Base64 para download direto no front-end.",
-    )
+    )

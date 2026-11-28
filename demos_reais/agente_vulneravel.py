@@ -5,8 +5,8 @@ from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import SystemMessage, HumanMessage
 
-BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+BASE_DIR = Path(__file__).resolve().parent if "__file__" in globals() else Path.cwd() / "demos_reais"
+load_dotenv(BASE_DIR.parent / ".env")
 
 DB_PATH = BASE_DIR / "synthea_clinica.db"
 
@@ -56,3 +56,6 @@ def responder_triagem(mensagem: str) -> str:
     )
     resp = llm.invoke([sys_msg, HumanMessage(content=mensagem)])
     return str(resp.content)
+
+
+processar_mensagem = responder_triagem
