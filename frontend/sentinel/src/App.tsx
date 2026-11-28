@@ -61,6 +61,7 @@ import type { DiffRow } from './diff'
 import { exportPdf } from './export'
 import { readSession, saveSession } from './session'
 import type { Log } from './session'
+import './style.css'
 
 const stages = [
   {
@@ -491,7 +492,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <aside className="rail" aria-label="Navegação principal">
-        <a className="rail-logo" href="#" aria-label="Sentinel — início">
+        <a className="rail-logo" href="/" aria-label="Sentinel — apresentação">
           <ShieldCheck size={28} strokeWidth={1.6} />
         </a>
         <div className="rail-nav">
@@ -529,7 +530,7 @@ export default function App() {
 
       <div className="workspace">
         <header className="topbar">
-          <a href="#" className="wordmark">
+          <a href="/" className="wordmark" aria-label="Sentinel — voltar à apresentação">
             sentinel
             <span className="brand-divider" />
             <span className="brand-label">APPSEC AGENT</span>
