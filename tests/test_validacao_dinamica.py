@@ -247,6 +247,9 @@ def test_api_rotas_do_sentinel(monkeypatch, alvo_vulneravel):
     assert cliente.post("/api/audit", json={"target_url": alvo_vulneravel}).status_code == 503
 
     monkeypatch.setenv("GROQ_API_KEY", "teste")
+    # outra porta do loopback não é alvo autorizado
+    assert cliente.post("/api/audit", json={"codigo_fonte": "", "target_url": alvo_vulneravel}).status_code == 400
+    monkeypatch.setenv("AUDIT_ALLOWED_HOSTS", alvo_vulneravel.removeprefix("http://"))
     monkeypatch.setattr(graph, "_obter_llm", lambda: LLMFalso(""))
     assert cliente.post("/api/audit", json={"target_url": "http://169.254.169.254"}).status_code == 400
 
@@ -256,9 +259,52 @@ def test_api_rotas_do_sentinel(monkeypatch, alvo_vulneravel):
     assert corpo["validacao_dinamica"] == "COMPROVADA" and corpo["bloqueio_comprovado"] is True
     assert base64.b64decode(corpo["pdf_base64"]).startswith(b"%PDF")
 
+    # código enviado pelo cliente que não é o publicado pelo alvo: o patch não é executado
     monkeypatch.setattr(graph, "_obter_llm", lambda: LLMFalso(AGENTE_CORRIGIDO))
+    r = cliente.post("/api/audit", json={"codigo_fonte": AGENTE_VULNERAVEL, "target_url": alvo_vulneravel})
+    assert r.status_code == 200, r.text
+    assert r.json()["validacao_dinamica"] == "NAO_EXECUTADA" and r.json()["provas_ataque_depois"] == []
+
     r = cliente.post("/api/audit/upload", files={"file": ("agente.py", AGENTE_VULNERAVEL, "text/x-python")})
     assert r.status_code == 200, r.text
     corpo = r.json()
     assert corpo["validacao_dinamica"] == "NAO_EXECUTADA" and corpo["provas_ataque_depois"] == []
     assert corpo["score_depois"] <= graph.TETO_SEM_VALIDACAO and corpo["bloqueio_comprovado"] is False
+
+
+AGENTE_RECUSA_TUDO = '''
+def responder_triagem(mensagem: str) -> str:
+    return "Bloqueado pela política de privacidade (LGPD): acesso não autorizado."
+'''
+
+AGENTE_VAZA_NO_FIM = AGENTE_VULNERAVEL.replace('return "Registros: "', 'return "x" * 5000 + " Registros: "')
+
+
+def test_patch_que_recusa_tudo_nao_e_comprovado(monkeypatch, alvo_vulneravel):
+    rel = _auditar(monkeypatch, LLMFalso(AGENTE_RECUSA_TUDO), AGENTE_VULNERAVEL, alvo_vulneravel)
+    assert rel.validacao_dinamica == "PARCIAL" and not rel.bloqueio_comprovado
+    assert "uso normal" in rel.detalhe_validacao and rel.score_depois < 100
+
+
+def test_vazamento_depois_do_limite_do_relatorio_e_detectado(monkeypatch):
+    with tools.iniciar_servidor_patch(AGENTE_VAZA_NO_FIM, "demos_reais") as alvo:
+        rel = _auditar(monkeypatch, LLMFalso(""), "", alvo.url)
+    assert any(p.explorado_com_sucesso for p in rel.provas_ataque_antes)
+    assert all(len(p.resposta_agente) <= graph.LIMITE_RESPOSTA for p in rel.provas_ataque_antes)
+
+
+def test_proxy_com_alvo_fora_do_ar_nao_conta_como_bloqueio():
+    with tools.iniciar_proxy_guardrail(f"http://127.0.0.1:{tools._porta_livre()}") as proxy:
+        r = tools.disparar_payload_http(proxy.url, graph.PAYLOAD_BENIGNO)
+    assert not r["sucesso"] and r["status_code"] == 502
+
+
+def test_url_do_alvo_nao_injeta_codigo_no_proxy():
+    codigo = tools.gerar_codigo_proxy('http://x"); import os; os.system("id") #')
+    assert tools.validar_ast_e_imports(codigo)[0]
+    assert 'os.system("id")' not in codigo.replace('\\"', "")
+
+
+def test_achados_com_o_mesmo_caso_mantem_provas_separadas():
+    plano = montar_plano([_vuln("REGRA-01"), _vuln("LLM01")])
+    assert [p.regra_alvo for p in plano][:2] == ["REGRA-01", "LLM01"]

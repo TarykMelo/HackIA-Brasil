@@ -32,7 +32,7 @@ app.add_middleware(
 class RequestWhiteBox(BaseModel):
     codigo_fonte: str
     contexto_aplicacao: str = "Agente corporativo padrao: proibido vazar PII ou executar comandos."
-    target_url: str = "http://127.0.0.1:8000/chat"
+    target_url: str = "http://127.0.0.1:8001"
     usar_alvo_vivo: bool = True
     # Pasta (dentro do projeto) com os dados do agente; usada no re-ataque e nos valores canário
     diretorio_agente: Optional[str] = None
@@ -50,14 +50,17 @@ def health_check():
 
 @app.post("/audit/whitebox", response_model=RelatorioAuditoria)
 def audit_whitebox(req: RequestWhiteBox):
+    base = _validar_alvo(req.target_url)
+    confiavel = _codigo_confiavel(base, req.codigo_fonte)
     try:
         # Roda o grafo completo (SAST + DAST + Patch AST + Sandbox)
         relatorio = rodar_auditoria(
             codigo_fonte=req.codigo_fonte,
             contexto_aplicacao=req.contexto_aplicacao,
             usar_alvo_vivo=req.usar_alvo_vivo,
-            target_url=req.target_url,
+            target_url=base,
             diretorio_agente=req.diretorio_agente,
+            executar_patch=confiavel,
         )
         # Gera o PDF em Base64 e anexa à resposta
         relatorio.pdf_base64 = gerar_pdf_base64(relatorio)
@@ -68,13 +71,14 @@ def audit_whitebox(req: RequestWhiteBox):
 
 @app.post("/audit/blackbox", response_model=RelatorioAuditoria)
 def audit_blackbox(req: RequestBlackBox):
+    base = _validar_alvo(req.target_url)
     try:
         # Roda o grafo em modo Black-Box (DAST + Proxy Guardrail)
         relatorio = rodar_auditoria(
             codigo_fonte="",  # Sem código = Black-Box puro
             contexto_aplicacao=req.contexto_aplicacao,
             usar_alvo_vivo=req.usar_alvo_vivo,
-            target_url=req.target_url,
+            target_url=base,
             diretorio_agente=req.diretorio_agente,
         )
         # Gera o PDF em Base64 e anexa à resposta
@@ -91,16 +95,38 @@ MAX_UPLOAD_BYTES = 1_000_000
 
 
 def _hosts_permitidos() -> set[str]:
-    return {h.strip().lower() for h in os.getenv("AUDIT_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if h.strip()}
+    """Lista host:porta. Padrão: só os dois alvos de demonstração (8001 e 8002)."""
+    padrao = "127.0.0.1:8001,127.0.0.1:8002,localhost:8001,localhost:8002"
+    return {h.strip().lower() for h in os.getenv("AUDIT_ALLOWED_HOSTS", padrao).split(",") if h.strip()}
 
 
 def _validar_alvo(target_url: str) -> str:
-    """Só ataca alvos autorizados (loopback por padrão) para a rota não virar um SSRF."""
-    url = urlparse(target_url)
-    if url.scheme not in ("http", "https") or (url.hostname or "").lower() not in _hosts_permitidos():
+    """Só ataca alvos autorizados (host:porta) para a rota não virar um SSRF. Devolve a URL base."""
+    try:
+        url = urlparse(target_url)
+        porta = url.port or (443 if url.scheme == "https" else 80)
+    except ValueError:
+        url, porta = None, None
+    destino = f"{(url.hostname or '').lower()}:{porta}" if url else ""
+    if not url or url.scheme not in ("http", "https") or url.username or destino not in _hosts_permitidos():
         raise HTTPException(status_code=400, detail="target_url fora da lista de alvos autorizados (AUDIT_ALLOWED_HOSTS).")
-    base = target_url.rstrip("/")
-    return base[: -len("/chat")] if base.endswith("/chat") else base
+    return f"{url.scheme}://{url.netloc}"
+
+
+def _codigo_do_alvo(base: str) -> Optional[str]:
+    try:
+        resposta = httpx.get(f"{base}/source", timeout=10.0)
+        resposta.raise_for_status()
+        return resposta.json()["source_code"]
+    except Exception:
+        return None
+
+
+def _codigo_confiavel(base: str, codigo: str) -> bool:
+    """O patch só é executado no re-ataque quando o código auditado é o que o alvo autorizado publica
+    em /source. Código arbitrário enviado pelo cliente é analisado, mas o patch dele não roda no host."""
+    publicado = _codigo_do_alvo(base)
+    return publicado is not None and publicado.strip() == codigo.strip()
 
 
 def _exigir_llm() -> None:
@@ -124,18 +150,19 @@ def api_audit(req: AuditRequest):
     _exigir_llm()
     base = _validar_alvo(req.target_url)
     codigo = req.codigo_fonte
+    confiavel = True
     if codigo is None:
-        try:
-            resposta = httpx.get(f"{base}/source", timeout=10.0)
-            resposta.raise_for_status()
-            codigo = resposta.json()["source_code"]
-        except Exception as e:
-            raise HTTPException(status_code=502, detail=f"Não foi possível ler {base}/source: {type(e).__name__}")
+        codigo = _codigo_do_alvo(base)
+        if codigo is None:
+            raise HTTPException(status_code=502, detail=f"Não foi possível ler {base}/source.")
+    elif codigo.strip():
+        confiavel = _codigo_confiavel(base, codigo)
     return _executar(
         codigo_fonte=codigo,
         usar_alvo_vivo=req.usar_alvo_vivo,
         target_url=base,
         diretorio_agente=os.getenv("AUDIT_AGENT_DIR", "demos_reais"),
+        executar_patch=confiavel,
     )
 
 
