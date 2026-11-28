@@ -1,4 +1,5 @@
 import ast
+import json
 import os
 import re
 import shutil
@@ -281,7 +282,7 @@ def iniciar_servidor_patch(codigo_corrigido: str, diretorio_agente: Optional[str
 
 def gerar_codigo_proxy(target_url: str) -> str:
     """Código-fonte do Guardrail Proxy (template fixo e revisado) apontando para o alvo."""
-    return TEMPLATE_PROXY.read_text(encoding="utf-8").replace("__TARGET_URL__", target_url)
+    return TEMPLATE_PROXY.read_text(encoding="utf-8").replace('"__TARGET_URL__"', json.dumps(target_url))
 
 
 def iniciar_proxy_guardrail(target_url: str, canarios: Optional[List[str]] = None) -> ServidorTemporario:
