@@ -40,7 +40,7 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { originalCode, runDemo, runFileDemo, validateFile } from './audit'
+import { originalCode, runDemo, runFileDemo } from './audit'
 import type {
   AuditEvent,
   AuditResult,
@@ -62,9 +62,7 @@ import {
   decodePdf,
   maskText,
   normalizeTargetUrl,
-  reportLogs,
   resetTarget,
-  runRemote,
 } from './backend'
 import type { AuditType } from './backend'
 import { BackendEvidence } from './BackendEvidence'
@@ -341,8 +339,8 @@ export default function App({
 
   const applyEntry = useEffectEvent((entry: AuditEntry) => {
     onEntryHandled()
-    if (running) {
-      setNotice('Já existe uma auditoria em andamento. Aguarde ou cancele para trocar de alvo.')
+    if (busy) {
+      setNotice('Aguarde a operação em andamento antes de trocar de alvo.')
       return
     }
     setMode('demo')
@@ -353,10 +351,12 @@ export default function App({
       setNotice('Arquivo pronto para pré-análise local.')
     } else {
       setFile(null)
+      setAuditType('reference')
+      setAuthorized(false)
       setTargetName('/target/chat')
       setUploadError('')
       setNotice('')
-      void audit({ local: true, source: null, target: '/target/chat' })
+      void audit(true)
     }
   })
 
@@ -406,14 +406,7 @@ export default function App({
     try {
       await validateFile(value)
       if (uploadId.current !== id) return
-      clearResults()
-      setFile(value)
-      setAuditType('upload')
-      setAuthorized(false)
-      setTargetName(value.name)
-      setUploadError('')
-      setTargetOpen(false)
-      setError('')
+      applyFileSelection(value)
     } catch (e) {
       if (uploadId.current === id) rejectUpload((e as Error).message)
     }
@@ -421,6 +414,8 @@ export default function App({
   function applyFileSelection(value: File) {
     clearResults()
     setFile(value)
+    setAuditType('upload')
+    setAuthorized(false)
     setTargetName(value.name)
     setUploadError('')
     setTargetOpen(false)
@@ -451,9 +446,10 @@ export default function App({
     setError('')
   }
 
-  async function audit() {
-    if (busy) return
-    if (auditType === 'upload' && !file) {
+  async function audit(startDemo = false) {
+    if (busy || (!demo && !startDemo)) return
+    const source = startDemo ? null : file
+    if (!startDemo && auditType === 'upload' && !source) {
       setUploadError(
         'Selecione ou reenvie o arquivo para iniciar uma nova auditoria. O resultado anterior foi preservado.',
       )
@@ -461,29 +457,6 @@ export default function App({
       return
     }
     uploadId.current++
-    if (!local) {
-      try {
-        apiBase(backend)
-        if (auditType !== 'upload') {
-          if (targetUrlError) {
-            setError(targetUrlError)
-            setTargetOpen(true)
-            return
-          }
-          if (!authorized) {
-            setError(
-              'Confirme que você é responsável pelo alvo ou tem autorização para testá-lo.',
-            )
-            setTargetOpen(true)
-            return
-          }
-        }
-      } catch (e) {
-        setError((e as Error).message)
-        setModal('settings')
-        return
-      }
-    }
     clearResults()
     setState('running')
     setTargetOpen(false)
@@ -523,29 +496,14 @@ export default function App({
       }
     }
     try {
-      if (demo && file) await runFileDemo(file, abort.signal, emit)
-      else if (demo) await runDemo(abort.signal, emit)
-      else {
-        const remote = await runRemote(
-          backend,
-          auditType === 'upload'
-            ? { type: 'upload', file: file! }
-            : { type: auditType, targetUrl, authorized },
-          abort.signal,
-        )
-        if (id !== runId.current || abort.signal.aborted) return
-        const time = new Date().toLocaleTimeString('pt-BR')
-        setLogs(reportLogs(remote.report!).map((log) => ({ ...log, time })))
-        emit({ type: 'complete', result: remote })
-      }
+      if (source) await runFileDemo(source, abort.signal, emit)
+      else await runDemo(abort.signal, emit)
     } catch (e) {
       if (id !== runId.current) return
       setState('error')
       const message = timedOut
-        ? 'O back-end excedeu 3 minutos. Tente novamente ou selecione o modo demo.'
-        : (e as Error).name === 'TypeError'
-          ? 'Não foi possível acessar o back-end. Verifique a URL, HTTPS e CORS, ou selecione o modo demo.'
-          : (e as Error).message
+        ? 'A análise local excedeu 3 minutos. Tente novamente.'
+        : (e as Error).message
       setError(maskText(message))
       setLogs((items) => [
         ...items,
@@ -594,7 +552,7 @@ export default function App({
     setNotice(
       nextMode === 'demo'
         ? 'Modo demonstrativo ativado.'
-        : 'Integração configurada. A conexão será verificada ao auditar.',
+        : 'Configuração salva. Para iniciar uma análise, selecione o modo demo.',
     )
   }
   async function pdf() {
@@ -813,7 +771,7 @@ export default function App({
               )}
               <button
                 className="button primary start-audit"
-                disabled={busy}
+                disabled={busy || !demo}
                 onClick={(event) => {
                   if (event.detail < 2) void audit()
                 }}
@@ -852,13 +810,14 @@ export default function App({
               ) : (
                 <>
                   <strong>Modo integrado</strong>
-                  <span className="banner-divider">/</span>Resultados fornecidos
-                  pelo seu back-end. Não há fallback silencioso para a demo.
+                  <span className="banner-divider">/</span>A execução remota não
+                  está disponível neste dashboard. Selecione o modo demo para
+                  uma demonstração ou pré-análise local.
                 </>
               )}
             </span>
             <button onClick={() => setModal('settings')} disabled={busy}>
-              {demo ? 'Conectar back-end' : 'Configurar conexão'}
+              {demo ? 'Configurações' : 'Alterar modo'}
               <ArrowRight size={14} />
             </button>
           </div>

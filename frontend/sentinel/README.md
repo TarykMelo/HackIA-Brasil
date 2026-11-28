@@ -29,6 +29,8 @@ Clique em **Auditar Agente** para executar uma demo de aproximadamente 23 segund
 
 ## Conectar o backend real
 
+O dashboard desta branch inicia apenas a demonstração e a pré-análise local. A descrição do contrato abaixo é mantida como referência; a interface não inicia auditorias remotas.
+
 Nas configurações, selecione **Back-end real** e informe a URL base do **auditor**, diferente da URL do **alvo**. Remotos exigem HTTPS; HTTP só é aceito em localhost, 127.0.0.1 e ::1. Credenciais, query string e fragmento são rejeitados. Um dashboard HTTPS não pode chamar um backend HTTP diretamente.
 
 ### Desenvolvimento sem CORS
