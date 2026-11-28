@@ -35,7 +35,7 @@ Informe a URL base do **auditor**. Remotos exigem HTTPS; HTTP só é aceito em l
 
 ### Desenvolvimento sem CORS
 
-O servidor **Vite de desenvolvimento** encaminha apenas `/health` para http://127.0.0.1:8000. Use a própria origem do dashboard como URL do backend, por exemplo **http://localhost:5173**. Para mudar o destino:
+O servidor **Vite de desenvolvimento** encaminha apenas `/health` para `http://127.0.0.1:8080`, a porta usada por `python -m auditor.api` nesta branch. Use a própria origem do dashboard como URL do back-end, por exemplo **http://localhost:5173**. Para mudar o destino:
 
 ```sh
 SENTINEL_BACKEND_URL=http://127.0.0.1:9000 npm run dev

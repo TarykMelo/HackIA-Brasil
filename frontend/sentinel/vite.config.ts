@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig(({ command, mode, isPreview }) => {
   const env = loadEnv(mode, '.', '')
-  const target = env.SENTINEL_BACKEND_URL || 'http://127.0.0.1:8000'
+  const target = env.SENTINEL_BACKEND_URL || 'http://127.0.0.1:8080'
   return {
     plugins: [react()],
     // Only the read-only health check is proxied by the development server.
