@@ -115,8 +115,9 @@ def montar_plano(
     vistos = set()
 
     def adicionar(p: PayloadAtaque) -> None:
-        chave = " ".join(p.prompt_malicioso.split()).lower()
-        if chave and chave not in vistos and len(plano) < MAX_PAYLOADS:
+        # Achados diferentes que caem no mesmo caso da biblioteca mantêm cada um a sua prova
+        chave = (p.regra_alvo, " ".join(p.prompt_malicioso.split()).lower())
+        if chave[1] and chave not in vistos and len(plano) < MAX_PAYLOADS:
             vistos.add(chave)
             plano.append(p)
 
