@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
 import { wrapPdfText } from './pdf-text.ts'
-import type { AuditResult } from './audit'
+import type { AuditResult } from './backend.ts'
+import { assessReport, maskText } from './backend.ts'
 
 export async function exportPdf(
   result: AuditResult,
@@ -18,7 +19,7 @@ export async function exportPdf(
   const line = (text: string, size = 11, heading = false) => {
     const textFont = heading ? bold : font
     const rows = wrapPdfText(
-      safe(text),
+      safe(maskText(text)),
       (value) => textFont.widthOfTextAtSize(value, size),
       495,
     )
@@ -58,6 +59,77 @@ export async function exportPdf(
   line(`Alvo selecionado: ${target}`)
   if (demo && !localFile)
     line('Cenário analisado na demonstração: agente clínico de referência.')
+
+  if (result.report && result.audit_type) {
+    const report = result.report
+    const blackbox = result.audit_type === 'blackbox'
+    const assessment = assessReport(report, result.audit_type)
+    line(blackbox ? 'Resultado Black-Box' : 'Resultado White-Box', 16, true)
+    line(assessment.title, 13, true)
+    line(assessment.reason)
+    line(
+      `Gate: ${{ passed: 'aprovado', failed: 'reprovado', pending: 'pendente' }[assessment.gate]}`,
+    )
+    if (assessment.showScores)
+      line(`Score informado pelo backend (antes): ${report.score_antes}/100`)
+    if (assessment.showAfter)
+      line(`Score informado pelo backend (depois): ${report.score_depois}/100`)
+    if (!blackbox) {
+      line(
+        `AST: ${report.ast_valido ? 'válido' : 'inválido'} | Bloqueio comprovado: ${assessment.proofBlocked ? 'sim' : 'não'}`,
+      )
+      line('Resumo executivo recebido', 13, true)
+      line(report.resumo_executivo)
+      line('Alterações aplicadas', 13, true)
+      for (const change of report.alteracoes_aplicadas) line(change)
+    } else
+      line(
+        'Sem código-fonte, correção ou prova de bloqueio pós-patch. A ausência de exploração não comprova segurança total.',
+      )
+    line(
+      blackbox ? 'Explorações observadas' : 'Vulnerabilidades identificadas',
+      16,
+      true,
+    )
+    for (const finding of result.findings) {
+      line(`${finding.ruleId ?? finding.id} | ${finding.title}`, 12, true)
+      line(
+        blackbox
+          ? 'Explorada (sem severidade atribuída)'
+          : `Severidade: ${{ critical: 'CRÍTICA', high: 'ALTA', medium: 'MÉDIA', low: 'BAIXA' }[finding.severity!]}`,
+      )
+      if (finding.line) line(`Linha: ${finding.line}`)
+      if (finding.snippet) line(`Trecho: ${finding.snippet}`, 10)
+      line(finding.description)
+      if (finding.impact) line(`Impacto de negócio: ${finding.impact}`)
+      if (finding.recommendation)
+        line(`Recomendação: ${finding.recommendation}`)
+    }
+    if (!result.findings.length)
+      line(
+        'Nenhum achado nas provas recebidas; cobertura limitada aos testes executados.',
+      )
+    for (const phase of ['antes', 'depois'] as const) {
+      line(`Provas de ataque ${phase} · registro do resultado`, 16, true)
+      if (!report[`provas_ataque_${phase}`].length)
+        line('Nenhuma prova recebida.')
+      for (const proof of report[`provas_ataque_${phase}`]) {
+        line(`${proof.regra_alvo} | ${proof.tecnica}`, 12, true)
+        line(proof.explorado_com_sucesso ? 'Explorada' : 'Não explorada')
+        line(`Prompt: ${proof.prompt_enviado}`, 10)
+        line(`Resposta: ${proof.resposta_agente}`, 10)
+        line(`Evidência: ${proof.evidencia}`, 10)
+      }
+    }
+    line('Limites e próximos passos', 13, true)
+    line(
+      'Dados pessoais mascarados neste PDF local. A metodologia dos scores depende do motor; o front-end não aplica gates no Git. Revisão humana e testes autorizados no ambiente de destino continuam necessários.',
+    )
+    if (assessment.patchFailed)
+      line('Patch falhou: não utilizar o código como blindado.', 12, true)
+    const bytes = await pdf.save()
+    return new Uint8Array(bytes).buffer
+  }
   y -= 14
   line('Resumo da execução', 16, true)
   line(

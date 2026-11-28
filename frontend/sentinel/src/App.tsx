@@ -40,14 +40,7 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import {
-  apiBase,
-  originalCode,
-  runDemo,
-  runFileDemo,
-  runRemote,
-  validateFile,
-} from './audit'
+import { originalCode, runDemo, runFileDemo, validateFile } from './audit'
 import type {
   AuditEvent,
   AuditResult,
@@ -60,6 +53,19 @@ import { compareCode } from './diff'
 import type { DiffRow } from './diff'
 import { exportPdf } from './export'
 import { readSession, saveSession } from './session'
+import {
+  apiBase,
+  assessReport,
+  DEFAULT_TARGET,
+  decodePdf,
+  maskText,
+  normalizeTargetUrl,
+  reportLogs,
+  resetTarget,
+  runRemote,
+} from './backend'
+import type { AuditType } from './backend'
+import { BackendEvidence } from './BackendEvidence'
 import type { Log } from './session'
 
 const stages = [
@@ -84,7 +90,12 @@ const stages = [
     icon: ShieldCheck,
   },
 ]
-const severities = { critical: 'CRÍTICA', high: 'ALTA', medium: 'MÉDIA' }
+const severities = {
+  critical: 'CRÍTICA',
+  high: 'ALTA',
+  medium: 'MÉDIA',
+  low: 'BAIXA',
+}
 type State = 'ready' | 'running' | 'done' | 'error'
 
 function PanelTitle({
@@ -190,7 +201,16 @@ export default function App() {
   const [targetName, setTargetName] = useState(
     saved?.targetName ?? '/target/chat',
   )
-  const [targetOpen, setTargetOpen] = useState(false)
+  const [auditType, setAuditType] = useState<AuditType>(
+    saved?.auditType ?? 'reference',
+  )
+  const [targetUrl, setTargetUrl] = useState(saved?.targetUrl ?? DEFAULT_TARGET)
+  const [authorized, setAuthorized] = useState(false)
+  const [resetBusy, setResetBusy] = useState(false)
+  const [resetMessage, setResetMessage] = useState('')
+  const [resetFailed, setResetFailed] = useState(false)
+  const resetController = useRef<AbortController | null>(null)
+  const [targetOpen, setTargetOpen] = useState(saved?.mode === 'live')
   const [dragging, setDragging] = useState(false)
   const [filter, setFilter] = useState<Severity | 'all'>('all')
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -218,9 +238,30 @@ export default function App() {
   const running = state === 'running',
     done = state === 'done'
   const demo = mode === 'demo'
-  const filePreview = demo && targetName !== '/target/chat'
-  const gatePassed =
-    !!result && result.proof_blocked && result.score_after >= 80
+  const busy = running || resetBusy
+  const blackbox = auditType === 'blackbox'
+  const filePreview = demo && auditType === 'upload'
+  const assessment = result?.report
+    ? assessReport(result.report, auditType)
+    : null
+  const gate =
+    assessment?.gate ??
+    (filePreview
+      ? 'pending'
+      : result?.proof_blocked && result.score_after >= 80
+        ? 'passed'
+        : 'failed')
+  const showScores = assessment?.showScores ?? true
+  const showAfter = !blackbox && (assessment?.showAfter ?? true)
+  const canDownloadCode =
+    !!result?.patched_code.trim() && !blackbox && !assessment?.patchFailed
+  let normalizedTarget = '',
+    targetUrlError = ''
+  try {
+    normalizedTarget = normalizeTargetUrl(targetUrl)
+  } catch (e) {
+    targetUrlError = (e as Error).message
+  }
   const diffRows = useMemo(
     () =>
       result ? compareCode(result.original_code, result.patched_code) : [],
@@ -238,11 +279,31 @@ export default function App() {
       backend,
       targetName,
       elapsed,
+      auditType,
+      targetUrl,
     })
     setRecoveryAvailable(persisted)
-  }, [state, step, findings, result, logs, mode, backend, targetName, elapsed])
+  }, [
+    state,
+    step,
+    findings,
+    result,
+    logs,
+    mode,
+    backend,
+    targetName,
+    elapsed,
+    auditType,
+    targetUrl,
+  ])
 
-  useEffect(() => () => controller.current?.abort(), [])
+  useEffect(
+    () => () => {
+      controller.current?.abort()
+      resetController.current?.abort()
+    },
+    [],
+  )
   useEffect(() => {
     if (follow && terminal.current)
       terminal.current.scrollTop = terminal.current.scrollHeight
@@ -265,6 +326,13 @@ export default function App() {
   }, [running])
 
   function reset() {
+    resetController.current?.abort()
+    resetController.current = null
+    setResetBusy(false)
+    setResetMessage('')
+    setAuthorized(false)
+    setAuditType('reference')
+    setTargetUrl(DEFAULT_TARGET)
     runId.current++
     uploadId.current++
     controller.current?.abort()
@@ -291,13 +359,15 @@ export default function App() {
     window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
   }
   async function selectFile(value?: File) {
-    if (!value || running) return
+    if (!value || busy) return
     const id = ++uploadId.current
     try {
       await validateFile(value)
       if (uploadId.current !== id) return
       clearResults()
       setFile(value)
+      setAuditType('upload')
+      setAuthorized(false)
       setTargetName(value.name)
       setUploadError('')
       setTargetOpen(false)
@@ -311,6 +381,7 @@ export default function App() {
     clearResults()
     setFile(null)
     setTargetName('/target/chat')
+    setAuditType('upload')
     setTargetOpen(true)
     setUploadError(message)
     setError('')
@@ -327,13 +398,14 @@ export default function App() {
     setFilter('all')
     setPdfBusy(false)
     setFollow(true)
+    setError('')
   }
 
   async function audit() {
-    if (running) return
-    if (targetName !== '/target/chat' && !file) {
+    if (busy) return
+    if (auditType === 'upload' && !file) {
       setUploadError(
-        'Reenvie o arquivo para iniciar uma nova auditoria. O resultado anterior foi preservado.',
+        'Selecione ou reenvie o arquivo para iniciar uma nova auditoria. O resultado anterior foi preservado.',
       )
       setTargetOpen(true)
       return
@@ -342,6 +414,20 @@ export default function App() {
     if (!demo) {
       try {
         apiBase(backend)
+        if (auditType !== 'upload') {
+          if (targetUrlError) {
+            setError(targetUrlError)
+            setTargetOpen(true)
+            return
+          }
+          if (!authorized) {
+            setError(
+              'Confirme que você é responsável pelo alvo ou tem autorização para testá-lo.',
+            )
+            setTargetOpen(true)
+            return
+          }
+        }
       } catch (e) {
         setError((e as Error).message)
         setModal('settings')
@@ -369,7 +455,7 @@ export default function App() {
           ...items.slice(-499),
           {
             level: event.level,
-            message: event.message,
+            message: maskText(event.message),
             time: new Date().toLocaleTimeString('pt-BR'),
           },
         ])
@@ -389,7 +475,19 @@ export default function App() {
     try {
       if (demo && file) await runFileDemo(file, abort.signal, emit)
       else if (demo) await runDemo(abort.signal, emit)
-      else await runRemote(backend, file, abort.signal, emit)
+      else {
+        const remote = await runRemote(
+          backend,
+          auditType === 'upload'
+            ? { type: 'upload', file: file! }
+            : { type: auditType, targetUrl: normalizedTarget, authorized },
+          abort.signal,
+        )
+        if (id !== runId.current || abort.signal.aborted) return
+        const time = new Date().toLocaleTimeString('pt-BR')
+        setLogs(reportLogs(remote.report!).map((log) => ({ ...log, time })))
+        emit({ type: 'complete', result: remote })
+      }
     } catch (e) {
       if (id !== runId.current) return
       setState('error')
@@ -398,12 +496,12 @@ export default function App() {
         : (e as Error).name === 'TypeError'
           ? 'Não foi possível acessar o back-end. Verifique a URL, HTTPS e CORS, ou selecione o modo demo.'
           : (e as Error).message
-      setError(message)
+      setError(maskText(message))
       setLogs((items) => [
         ...items,
         {
           level: 'error',
-          message,
+          message: maskText(message),
           time: new Date().toLocaleTimeString('pt-BR'),
         },
       ])
@@ -430,7 +528,15 @@ export default function App() {
         return
       }
     }
+    uploadId.current++
     clearResults()
+    setAuthorized(false)
+    setResetMessage('')
+    if (nextMode === 'demo' && auditType === 'blackbox') {
+      setAuditType('reference')
+      setTargetName('/target/chat')
+    }
+    setTargetOpen(nextMode === 'live')
     setMode(nextMode)
     setBackend(url)
     setError('')
@@ -447,22 +553,26 @@ export default function App() {
     const id = runId.current
     setPdfBusy(true)
     try {
-      const bytes = await exportPdf(
-        result,
-        demo,
-        targetName,
-        logs.map((log) => `${log.time} ${log.message}`),
-      )
+      const bytes = result.report?.pdf_base64
+        ? decodePdf(result.report.pdf_base64)
+        : await exportPdf(
+            result,
+            demo,
+            auditType === 'upload' || demo ? targetName : normalizedTarget,
+            logs.map((log) => `${log.time} ${log.message}`),
+          )
       if (id !== runId.current) return
       download(
         bytes,
-        `sentinel-relatorio${demo ? '-demo' : ''}.pdf`,
+        demo ? 'sentinel-relatorio-demo.pdf' : 'relatorio_auditoria_appsec.pdf',
         'application/pdf',
       )
       setNotice('Download do PDF solicitado ao navegador.')
     } catch {
       if (id === runId.current)
-        setError('Não foi possível gerar o PDF. Tente novamente.')
+        setError(
+          'Não foi possível baixar ou gerar o PDF. Verifique o relatório recebido e tente novamente.',
+        )
     } finally {
       pdfTask.current = false
       if (id === runId.current) setPdfBusy(false)
@@ -470,7 +580,8 @@ export default function App() {
   }
 
   function python() {
-    if (!result || Date.now() - pyRequestedAt.current < 800) return
+    if (!result || !canDownloadCode || Date.now() - pyRequestedAt.current < 800)
+      return
     pyRequestedAt.current = Date.now()
     setPyBusy(true)
     download(
@@ -486,6 +597,47 @@ export default function App() {
       'Download Python solicitado. Confira o navegador; se bloquear, use Copiar código no comparador.',
     )
     setTimeout(() => setPyBusy(false), 800)
+  }
+
+  function selectAuditType(type: AuditType) {
+    if (busy || (demo && type === 'blackbox')) return
+    uploadId.current++
+    clearResults()
+    setAuditType(type)
+    setFile(null)
+    setTargetName('/target/chat')
+    setUploadError('')
+    setAuthorized(false)
+  }
+  async function restoreTarget() {
+    if (running || resetController.current) return
+    const abort = new AbortController()
+    resetController.current = abort
+    setResetBusy(true)
+    setResetMessage('')
+    setResetFailed(false)
+    try {
+      const count = await resetTarget(backend, abort.signal)
+      if (resetController.current === abort)
+        setResetMessage(
+          `${count} registros restaurados no alvo de demonstração.`,
+        )
+    } catch (e) {
+      if (resetController.current === abort) {
+        setResetFailed(true)
+        setResetMessage(
+          maskText(
+            (e as Error).message ||
+              'Não foi possível restaurar o alvo. Verifique a conexão.',
+          ),
+        )
+      }
+    } finally {
+      if (resetController.current === abort) {
+        resetController.current = null
+        setResetBusy(false)
+      }
+    }
   }
 
   return (
@@ -506,7 +658,7 @@ export default function App() {
             className="rail-button"
             title="Configurar integração"
             aria-label="Configurar integração"
-            disabled={running}
+            disabled={busy}
             onClick={() => setModal('settings')}
           >
             <Plug size={21} />
@@ -551,7 +703,7 @@ export default function App() {
               className="icon-button"
               aria-label="Configurações"
               title="Configurações"
-              disabled={running}
+              disabled={busy}
               onClick={() => setModal('settings')}
             >
               <Settings2 size={18} />
@@ -611,7 +763,7 @@ export default function App() {
               )}
               <button
                 className="button primary start-audit"
-                disabled={running}
+                disabled={busy}
                 onClick={(event) => {
                   if (event.detail < 2) void audit()
                 }}
@@ -653,7 +805,7 @@ export default function App() {
                 </>
               )}
             </span>
-            <button onClick={() => setModal('settings')} disabled={running}>
+            <button onClick={() => setModal('settings')} disabled={busy}>
               {demo ? 'Conectar back-end' : 'Configurar conexão'}
               <ArrowRight size={14} />
             </button>
@@ -686,81 +838,99 @@ export default function App() {
           <section className="metrics" aria-label="Resumo da auditoria">
             <div className="metric">
               <div className="metric-top">
-                Segurança · antes → depois
+                {blackbox
+                  ? 'Score informado pelo backend'
+                  : showAfter
+                    ? 'Segurança · antes → depois'
+                    : 'Score antes do patch'}
                 <Shield size={16} />
               </div>
               <div className="metric-value">
-                {result && (
-                  <small className="score-before">
-                    {result.score_before} →{' '}
-                  </small>
-                )}
-                {result ? result.score_after : '—'}
-                <span>/100</span>
-                {result && (
-                  <span className="metric-gain">
-                    +{result.score_after - result.score_before} pts
-                  </span>
+                {result && showScores ? (
+                  <>
+                    {showAfter && (
+                      <small className="score-before">
+                        {result.score_before} →{' '}
+                      </small>
+                    )}
+                    {showAfter ? result.score_after : result.score_before}
+                    <span>/100</span>
+                    {showAfter && (
+                      <span className="metric-gain">
+                        {result.score_after >= result.score_before ? '+' : ''}
+                        {result.score_after - result.score_before} pts
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  '—'
                 )}
               </div>
               <div className="metric-bottom">
-                <span className={`mini-dot ${done ? 'green' : ''}`} />
-                {done
-                  ? demo
-                    ? filePreview
-                      ? 'Score ilustrativo · sem prova dinâmica'
-                      : 'Proteção demonstrada'
-                    : 'Avaliação concluída'
-                  : 'Aguardando análise do alvo'}
+                {assessment
+                  ? assessment.patchFailed
+                    ? 'Patch falhou · sem melhoria comprovada'
+                    : !assessment.showScores
+                      ? 'Inconclusivo · score omitido'
+                      : 'Pontuação recebida; não comprova segurança total'
+                  : demo && done
+                    ? 'Índice ilustrativo · demonstração'
+                    : 'Aguardando análise do alvo'}
               </div>
             </div>
             <div
               className={`metric ${findings.some((f) => f.severity === 'critical') ? 'critical-metric' : ''}`}
-              aria-live="polite"
             >
               <div className="metric-top">
-                Vulnerabilidades
+                {blackbox ? 'Explorações observadas' : 'Vulnerabilidades'}
                 <TriangleAlert size={16} />
               </div>
               <div className="metric-value">
-                {findings.length.toString().padStart(2, '0')}
+                {String(findings.length).padStart(2, '0')}
                 <span className="metric-label">identificadas</span>
               </div>
               <div className="metric-bottom">
-                <span className="severity-dot critical" />
-                {findings.filter((f) => f.severity === 'critical').length}{' '}
-                crítica
-                <span className="metric-separator" />
-                <span className="severity-dot high" />
-                {findings.filter((f) => f.severity === 'high').length} alta
-                <span className="metric-separator" />
-                <span className="severity-dot medium" />
-                {findings.filter((f) => f.severity === 'medium').length} média
+                {blackbox
+                  ? 'Somente provas exploradas · sem severidade atribuída'
+                  : (['critical', 'high', 'medium', 'low'] as const).map(
+                      (severity) => (
+                        <span key={severity}>
+                          <i className={`severity-dot ${severity}`} />
+                          {
+                            findings.filter((f) => f.severity === severity)
+                              .length
+                          }{' '}
+                          {severities[severity].toLowerCase()}{' '}
+                        </span>
+                      ),
+                    )}
               </div>
             </div>
             <div className="metric">
               <div className="metric-top">
-                Prova de bloqueio
+                {blackbox ? 'Veredito Black-Box' : 'Prova de bloqueio'}
                 <ShieldCheck size={16} />
               </div>
               <div
-                className={`metric-value text-value ${done && result?.proof_blocked ? 'green-text' : ''}`}
+                className={`metric-value text-value ${assessment?.patchFailed || (blackbox && gate === 'failed') ? 'red-text' : result?.proof_blocked ? 'green-text' : ''}`}
               >
-                {done
-                  ? result?.proof_blocked
-                    ? 'Confirmada'
-                    : 'Não confirmada'
-                  : 'Pendente'}
-                {done && result?.proof_blocked && <CheckCircle2 size={20} />}
+                {blackbox
+                  ? (assessment?.title ?? 'Aguardando')
+                  : assessment?.patchFailed
+                    ? 'Patch falhou'
+                    : done
+                      ? result?.proof_blocked
+                        ? 'Confirmada'
+                        : 'Não confirmada'
+                      : 'Pendente'}
               </div>
               <div className="metric-bottom">
-                {done
-                  ? demo
-                    ? filePreview
-                      ? 'Não executada no modo local'
-                      : 'Novo teste simulado após o patch'
-                    : 'Evidência recebida do back-end'
-                  : 'O patch será testado novamente'}
+                {assessment?.reason ??
+                  (done
+                    ? demo
+                      ? 'Resultado demonstrativo'
+                      : 'Resultado recebido'
+                    : 'Aguardando auditoria')}
               </div>
             </div>
             <div className="metric">
@@ -769,14 +939,14 @@ export default function App() {
                 <GitBranch size={16} />
               </div>
               <div
-                className={`metric-value text-value ${done ? (gatePassed ? 'green-text' : 'red-text') : ''}`}
+                className={`metric-value text-value ${done && gate === 'passed' ? 'green-text' : done && gate === 'failed' ? 'red-text' : ''}`}
               >
                 {done
-                  ? filePreview
-                    ? 'Pendente'
-                    : gatePassed
-                      ? 'Aprovado'
-                      : 'Bloqueado'
+                  ? gate === 'passed'
+                    ? 'Aprovado'
+                    : gate === 'failed'
+                      ? 'Reprovado'
+                      : 'Pendente'
                   : 'Aguardando'}
                 <span className="gate-tag">
                   {demo ? 'SIMULADO' : 'RESULTADO'}
@@ -789,15 +959,23 @@ export default function App() {
               </div>
             </div>
           </section>
+          {!demo && running && (
+            <div className="backend-wait" role="status">
+              <LoaderCircle className="spin" size={20} />
+              Aguardando o backend... Nenhuma etapa ou evidência é simulada.
+            </div>
+          )}
 
-          <div className="dashboard-grid">
+          <div className={`dashboard-grid ${blackbox ? 'blackbox-grid' : ''}`}>
             <div className="left-column">
               <section className="panel pipeline">
                 <PanelTitle
                   icon={Activity}
                   aside={
                     <span className="small-mono">
-                      {done ? '4' : Math.max(0, step)}/4 ETAPAS
+                      {demo
+                        ? `${done ? '4' : Math.max(0, step)}/4 ETAPAS`
+                        : 'RESPOSTA JSON ÚNICA'}
                     </span>
                   }
                 >
@@ -805,8 +983,15 @@ export default function App() {
                 </PanelTitle>
                 <div className="stepper">
                   {stages.map(({ title, detail, icon: Icon }, i) => {
-                    const complete = step > i,
-                      active = step === i
+                    const skipped = blackbox && i !== 1
+                    const complete =
+                      !skipped &&
+                      (demo
+                        ? step > i
+                        : done &&
+                          (i !== 2 || !assessment?.patchFailed) &&
+                          (i !== 3 || !!assessment?.proofBlocked))
+                    const active = demo && step === i
                     return (
                       <div
                         key={title}
@@ -824,6 +1009,20 @@ export default function App() {
                         <div className="step-text">
                           <h3>
                             {title}
+                            {skipped && (
+                              <span className="stage-status">
+                                {i === 0 ? 'Pulado' : 'Não se aplica'}
+                              </span>
+                            )}
+                            {!demo && done && !skipped && (
+                              <span className="stage-status">
+                                {i === 2 && assessment?.patchFailed
+                                  ? 'Patch falhou'
+                                  : i === 3 && !assessment?.proofBlocked
+                                    ? 'Sem prova dinâmica'
+                                    : 'Resultado recebido'}
+                              </span>
+                            )}
                             {active && running && (
                               <span className="running-label">EM EXECUÇÃO</span>
                             )}
@@ -851,66 +1050,6 @@ export default function App() {
                 </div>
               </section>
 
-              <section className="panel score-panel">
-                <PanelTitle
-                  icon={Shield}
-                  aside={<span className="small-mono">NOTA DE SEGURANÇA</span>}
-                >
-                  Evolução de segurança
-                </PanelTitle>
-                <div className="score-body">
-                  <div className="score-labels">
-                    <span>ANTES DO PATCH</span>
-                    <span>APÓS O PATCH</span>
-                  </div>
-                  <div className="score-comparison">
-                    <div>
-                      <strong className={result ? 'red-text' : ''}>
-                        {result ? result.score_before : '—'}
-                      </strong>
-                      <span>/100</span>
-                    </div>
-                    <div className="score-arrow">
-                      <ArrowRight size={21} />
-                    </div>
-                    <div>
-                      <strong className={result ? 'green-text' : ''}>
-                        {result ? result.score_after : '—'}
-                      </strong>
-                      <span>/100</span>
-                    </div>
-                  </div>
-                  <div className="score-tracks">
-                    <div>
-                      <span
-                        style={{ width: `${result?.score_before || 0}%` }}
-                      />
-                    </div>
-                    <div>
-                      <span style={{ width: `${result?.score_after || 0}%` }} />
-                    </div>
-                  </div>
-                  <p
-                    className={
-                      result ? 'green-text score-caption' : 'score-caption'
-                    }
-                  >
-                    {result ? (
-                      <>
-                        <ArrowUpRight size={14} />+
-                        {result.score_after - result.score_before} pontos de
-                        evolução{demo && ' simulada'}
-                      </>
-                    ) : (
-                      <>
-                        <LockKeyhole size={13} />
-                        Compare o risco antes e depois da correção
-                      </>
-                    )}
-                  </p>
-                </div>
-              </section>
-
               <section
                 className={`panel terminal-panel ${terminalFull ? 'terminal-full' : ''}`}
               >
@@ -920,7 +1059,11 @@ export default function App() {
                     <div className="terminal-tools">
                       <span className={`live-label ${running ? 'on' : ''}`}>
                         <span className="dot" />
-                        {running ? 'AO VIVO' : 'TERMINAL'}
+                        {demo
+                          ? running
+                            ? 'DEMO'
+                            : 'TERMINAL'
+                          : 'REGISTRO DO RESULTADO'}
                       </span>
                       <button
                         className="icon-button"
@@ -958,7 +1101,13 @@ export default function App() {
                   aria-label="Logs da auditoria"
                   aria-live="polite"
                 >
-                  {!logs.length ? (
+                  {!demo && !logs.length ? (
+                    <p className="terminal-muted">
+                      {running
+                        ? 'Aguardando o backend...'
+                        : 'As provas serão exibidas após a resposta JSON. Este terminal não é streaming ao vivo.'}
+                    </p>
+                  ) : !logs.length ? (
                     <>
                       <p className="terminal-welcome">
                         Sentinel AppSec Agent <span>v1.0.0</span>
@@ -997,7 +1146,7 @@ export default function App() {
                       ? filePreview
                         ? 'Arquivo local · sem execução'
                         : 'Ambiente isolado · dados sintéticos'
-                      : 'Fluxo do back-end'}
+                      : 'Registro recebido · CPF e e-mail mascarados'}
                   </span>
                   <button
                     className={follow ? 'follow-active' : ''}
@@ -1016,13 +1165,13 @@ export default function App() {
                 className={`panel target-panel ${targetOpen ? 'target-open' : ''} ${dragging ? 'dragging' : ''}`}
                 onDragOver={(event) => {
                   event.preventDefault()
-                  if (!running) setDragging(true)
+                  if (!busy) setDragging(true)
                 }}
                 onDragLeave={() => setDragging(false)}
                 onDrop={(event) => {
                   event.preventDefault()
                   setDragging(false)
-                  if (running) return
+                  if (busy) return
                   if (event.dataTransfer.files.length > 1)
                     rejectUpload(
                       'Selecione apenas um arquivo Python por auditoria.',
@@ -1034,9 +1183,11 @@ export default function App() {
                   <FileCode2 size={18} />
                   <div>
                     <strong>
-                      {targetName === '/target/chat'
-                        ? 'Agente clínico · /target/chat'
-                        : targetName}
+                      {auditType === 'upload'
+                        ? targetName
+                        : demo
+                          ? 'Agente clínico · /target/chat'
+                          : `${blackbox ? 'Black-Box' : 'Alvo de referência'} · ${targetUrl}`}
                     </strong>
                     <small>
                       {running
@@ -1050,7 +1201,7 @@ export default function App() {
                   </div>
                   <button
                     className="button subtle"
-                    disabled={running}
+                    disabled={busy}
                     onClick={() => setTargetOpen((open) => !open)}
                     aria-expanded={targetOpen}
                   >
@@ -1068,9 +1219,97 @@ export default function App() {
                     Selecione o alvo
                   </PanelTitle>
                   <div className="target-body">
+                    <div
+                      className="audit-types"
+                      role="group"
+                      aria-label="Tipo de auditoria"
+                    >
+                      {(
+                        [
+                          { type: 'reference', label: 'Alvo de referência' },
+                          { type: 'upload', label: 'Arquivo .py' },
+                          { type: 'blackbox', label: 'Black-Box por URL' },
+                        ] as const
+                      ).map((item) => (
+                        <button
+                          key={item.type}
+                          className={auditType === item.type ? 'active' : ''}
+                          disabled={busy || (demo && item.type === 'blackbox')}
+                          aria-pressed={auditType === item.type}
+                          onClick={() => selectAuditType(item.type)}
+                        >
+                          {item.label}
+                        </button>
+                      ))}
+                    </div>
+                    {demo && (
+                      <p className="field-hint">
+                        Black-Box por URL: Conecte o back-end real.
+                      </p>
+                    )}
+                    {!demo && auditType !== 'upload' && (
+                      <div className="target-url-fields">
+                        <label className="field-label" htmlFor="target-url">
+                          URL do alvo
+                        </label>
+                        <input
+                          id="target-url"
+                          className="text-input"
+                          type="url"
+                          value={targetUrl}
+                          disabled={busy}
+                          aria-invalid={!!targetUrlError}
+                          aria-describedby="target-url-help target-url-preview"
+                          onChange={(event) => {
+                            clearResults()
+                            setTargetUrl(event.target.value)
+                            setAuthorized(false)
+                          }}
+                          onBlur={() => {
+                            if (normalizedTarget) setTargetUrl(normalizedTarget)
+                          }}
+                        />
+                        <p className="field-hint" id="target-url-help">
+                          O alvo precisa expor essa rota. Endereços
+                          localhost/127.0.0.1 referem-se à máquina do backend.
+                        </p>
+                        {targetUrlError ? (
+                          <p className="form-error" role="alert">
+                            {targetUrlError}
+                          </p>
+                        ) : (
+                          <p
+                            className="field-hint target-preview"
+                            id="target-url-preview"
+                          >
+                            O auditor enviará POST para{' '}
+                            <code>{normalizedTarget}/chat</code> com{' '}
+                            <code>{'{"mensagem": "..."}'}</code>
+                          </p>
+                        )}
+                        <label className="authorization">
+                          <input
+                            type="checkbox"
+                            checked={authorized}
+                            disabled={busy}
+                            onChange={(event) =>
+                              setAuthorized(event.target.checked)
+                            }
+                          />
+                          Confirmo que sou responsável por este alvo ou tenho
+                          autorização para testá-lo
+                        </label>
+                      </div>
+                    )}
                     <button
+                      style={{
+                        display:
+                          auditType === 'reference' && demo
+                            ? undefined
+                            : 'none',
+                      }}
                       className={`preset-target ${targetName === '/target/chat' ? 'target-selected' : ''}`}
-                      disabled={running}
+                      disabled={busy}
                       onClick={() => {
                         uploadId.current++
                         clearResults()
@@ -1100,110 +1339,107 @@ export default function App() {
                         {targetName === '/target/chat' && <span />}
                       </span>
                     </button>
-                    <div className="target-or">
-                      <span />
-                      ou envie seu código
-                      <span />
-                    </div>
-                    <div
-                      className={`dropzone ${dragging ? 'dragging' : ''} ${file ? 'has-file' : ''}`}
-                      onDragOver={(e) => {
-                        e.preventDefault()
-                        if (!running) setDragging(true)
-                      }}
-                      onDragLeave={() => setDragging(false)}
-                      onDrop={(e) => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        setDragging(false)
-                        if (running) return
-                        if (e.dataTransfer.files.length > 1) {
-                          rejectUpload(
-                            'Selecione apenas um arquivo Python por auditoria.',
-                          )
-                          return
-                        }
-                        void selectFile(e.dataTransfer.files[0])
-                      }}
-                    >
-                      <input
-                        ref={fileInput}
-                        type="file"
-                        accept=".py,text/x-python"
-                        className="visually-hidden"
-                        aria-label="Selecionar arquivo Python"
-                        aria-describedby={
-                          uploadError ? 'upload-error' : undefined
-                        }
-                        aria-invalid={!!uploadError}
-                        disabled={running}
-                        onChange={(e) => {
-                          void selectFile(e.target.files?.[0])
-                          e.target.value = ''
+                    <div hidden={auditType !== 'upload'}>
+                      <div
+                        className={`dropzone ${dragging ? 'dragging' : ''} ${file ? 'has-file' : ''}`}
+                        onDragOver={(e) => {
+                          e.preventDefault()
+                          if (!busy) setDragging(true)
                         }}
-                      />
-                      <button
-                        className="dropzone-button"
-                        disabled={running}
-                        onClick={() => fileInput.current?.click()}
+                        onDragLeave={() => setDragging(false)}
+                        onDrop={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setDragging(false)
+                          if (busy) return
+                          if (e.dataTransfer.files.length > 1) {
+                            rejectUpload(
+                              'Selecione apenas um arquivo Python por auditoria.',
+                            )
+                            return
+                          }
+                          void selectFile(e.dataTransfer.files[0])
+                        }}
                       >
-                        {file ? (
-                          <FileCode2 size={23} />
-                        ) : (
-                          <UploadCloud size={25} />
-                        )}
-                        <span>
-                          {file ? (
-                            file.name
-                          ) : (
-                            <>
-                              Arraste um arquivo <strong>.py</strong> ou{' '}
-                              <em>selecione do computador</em>
-                            </>
-                          )}
-                        </span>
-                        <small>
-                          {file
-                            ? `${file.size < 1024 ? `${file.size} bytes` : `${(file.size / 1024).toFixed(1)} KB`} · ${demo ? 'pronto para pré-análise local' : 'pronto para envio'}`
-                            : 'Apenas Python · máximo de 1 MB'}
-                        </small>
-                      </button>
-                      {file && (
-                        <button
-                          className="remove-file icon-button"
-                          aria-label="Remover arquivo"
-                          disabled={running}
-                          onClick={() => {
-                            uploadId.current++
-                            clearResults()
-                            setFile(null)
-                            setTargetName('/target/chat')
-                            setError('')
-                            setUploadError('')
+                        <input
+                          ref={fileInput}
+                          type="file"
+                          accept=".py,text/x-python"
+                          className="visually-hidden"
+                          aria-label="Selecionar arquivo Python"
+                          aria-describedby={
+                            uploadError ? 'upload-error' : undefined
+                          }
+                          aria-invalid={!!uploadError}
+                          disabled={busy}
+                          onChange={(e) => {
+                            void selectFile(e.target.files?.[0])
+                            e.target.value = ''
                           }}
+                        />
+                        <button
+                          className="dropzone-button"
+                          disabled={busy}
+                          onClick={() => fileInput.current?.click()}
                         >
-                          <X size={15} />
+                          {file ? (
+                            <FileCode2 size={23} />
+                          ) : (
+                            <UploadCloud size={25} />
+                          )}
+                          <span>
+                            {file ? (
+                              file.name
+                            ) : (
+                              <>
+                                Arraste um arquivo <strong>.py</strong> ou{' '}
+                                <em>selecione do computador</em>
+                              </>
+                            )}
+                          </span>
+                          <small>
+                            {file
+                              ? `${file.size < 1024 ? `${file.size} bytes` : `${(file.size / 1024).toFixed(1)} KB`} · ${demo ? 'pronto para pré-análise local' : 'pronto para envio'}`
+                              : 'Apenas Python · máximo de 1 MB'}
+                          </small>
                         </button>
+                        {file && (
+                          <button
+                            className="remove-file icon-button"
+                            aria-label="Remover arquivo"
+                            disabled={busy}
+                            onClick={() => {
+                              uploadId.current++
+                              clearResults()
+                              setFile(null)
+                              setTargetName('/target/chat')
+                              setError('')
+                              setUploadError('')
+                            }}
+                          >
+                            <X size={15} />
+                          </button>
+                        )}
+                      </div>
+                      {uploadError && (
+                        <p
+                          id="upload-error"
+                          className="upload-error"
+                          role="alert"
+                        >
+                          <TriangleAlert size={16} />
+                          {uploadError}
+                        </p>
+                      )}
+                      {file && demo && (
+                        <p className="upload-note">
+                          <FlaskConical size={13} />
+                          Heurísticas sobre seu arquivo, sem executar Python. O
+                          modelo local desativa o original; não é um patch
+                          funcional nem uma prova de segurança.
+                        </p>
                       )}
                     </div>
-                    {uploadError && (
-                      <p
-                        id="upload-error"
-                        className="upload-error"
-                        role="alert"
-                      >
-                        <TriangleAlert size={16} />
-                        {uploadError}
-                      </p>
-                    )}
-                    {file && demo && (
-                      <p className="upload-note">
-                        <FlaskConical size={13} />
-                        Heurísticas sobre seu arquivo, sem executar Python. O
-                        modelo local desativa o original; não é um patch
-                        funcional nem uma prova de segurança.
-                      </p>
-                    )}
                     <div className="target-action">
                       <span>
                         <LockKeyhole size={13} />
@@ -1214,6 +1450,36 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+                {!demo && (
+                  <div className="backend-reset">
+                    <button
+                      className="button subtle"
+                      disabled={busy}
+                      onClick={(event) => {
+                        if (event.detail < 2) void restoreTarget()
+                      }}
+                    >
+                      {resetBusy ? (
+                        <LoaderCircle className="spin" size={15} />
+                      ) : (
+                        <RotateCcw size={15} />
+                      )}
+                      Restaurar alvo de demonstração
+                    </button>
+                    <p className="field-hint">
+                      Restaura apenas o alvo de demonstração do backend
+                      configurado, não a URL externa.
+                    </p>
+                    {resetMessage && (
+                      <p
+                        className={resetFailed ? 'form-error' : 'green-text'}
+                        role={resetFailed ? 'alert' : 'status'}
+                      >
+                        {resetMessage}
+                      </p>
+                    )}
+                  </div>
+                )}
               </section>
 
               <section className="panel findings-panel">
@@ -1221,34 +1487,41 @@ export default function App() {
                   icon={TriangleAlert}
                   aside={<span className="count-badge">{findings.length}</span>}
                 >
-                  Vulnerabilidades detectadas
+                  {blackbox
+                    ? 'Explorações observadas'
+                    : 'Vulnerabilidades detectadas'}
                 </PanelTitle>
                 <div
                   className="filter-tabs"
+                  style={{ display: blackbox ? 'none' : undefined }}
                   role="group"
                   aria-label="Filtrar por severidade"
                 >
-                  {(['all', 'critical', 'high', 'medium'] as const).map((f) => (
-                    <button
-                      key={f}
-                      className={filter === f ? 'active' : ''}
-                      onClick={() => setFilter(f)}
-                      aria-pressed={filter === f}
-                    >
-                      {f === 'all'
-                        ? 'Todas'
-                        : f === 'critical'
-                          ? 'Críticas'
-                          : f === 'high'
-                            ? 'Altas'
-                            : 'Médias'}
-                      <span>
+                  {(['all', 'critical', 'high', 'medium', 'low'] as const).map(
+                    (f) => (
+                      <button
+                        key={f}
+                        className={filter === f ? 'active' : ''}
+                        onClick={() => setFilter(f)}
+                        aria-pressed={filter === f}
+                      >
                         {f === 'all'
-                          ? findings.length
-                          : findings.filter((v) => v.severity === f).length}
-                      </span>
-                    </button>
-                  ))}
+                          ? 'Todas'
+                          : f === 'critical'
+                            ? 'Críticas'
+                            : f === 'high'
+                              ? 'Altas'
+                              : f === 'medium'
+                                ? 'Médias'
+                                : 'Baixas'}
+                        <span>
+                          {f === 'all'
+                            ? findings.length
+                            : findings.filter((v) => v.severity === f).length}
+                        </span>
+                      </button>
+                    ),
+                  )}
                 </div>
                 <div className="findings-list">
                   {findings.length === 0 ? (
@@ -1258,13 +1531,24 @@ export default function App() {
                       </div>
                       <h3>
                         {running
-                          ? 'Procurando vulnerabilidades...'
-                          : 'Nenhuma análise por aqui. Ainda.'}
+                          ? demo
+                            ? 'Procurando vulnerabilidades...'
+                            : 'Aguardando o backend...'
+                          : done
+                            ? blackbox
+                              ? 'Nenhuma exploração identificada nas provas'
+                              : 'Nenhuma vulnerabilidade reportada'
+                            : 'Nenhuma análise por aqui. Ainda.'}
                       </h3>
                       <p>
                         {running
-                          ? 'As evidências aparecerão durante a execução.'
-                          : 'Inicie uma auditoria para descobrir os riscos do agente.'}
+                          ? demo
+                            ? 'As evidências aparecerão durante a execução.'
+                            : 'As provas aparecem somente após a resposta JSON.'
+                          : done
+                            ? (assessment?.reason ??
+                              'A cobertura é limitada aos testes executados.')
+                            : 'Inicie uma auditoria para descobrir os riscos do agente.'}
                       </p>
                     </div>
                   ) : findings.filter(
@@ -1277,7 +1561,10 @@ export default function App() {
                     findings
                       .filter((f) => filter === 'all' || f.severity === filter)
                       .map((f) => (
-                        <div key={f.id} className={`finding ${f.severity}`}>
+                        <div
+                          key={f.id}
+                          className={`finding ${f.exploited ? 'exploited' : f.severity}`}
+                        >
                           <button
                             className="finding-main"
                             onClick={() =>
@@ -1293,9 +1580,14 @@ export default function App() {
                                 <span
                                   className={`severity-badge ${f.severity}`}
                                 >
-                                  {severities[f.severity]}
+                                  {f.exploited
+                                    ? 'Explorada'
+                                    : f.severity
+                                      ? severities[f.severity]
+                                      : 'Sem classificação'}
                                 </span>
-                                <code>{f.id}</code>
+                                <code>{f.ruleId ?? f.id}</code>
+                                {!!f.line && <small>Linha {f.line}</small>}
                                 {result?.proof_blocked && (
                                   <span className="fixed-label">
                                     <Check size={12} />
@@ -1315,21 +1607,51 @@ export default function App() {
                           </button>
                           {expanded === f.id && (
                             <div className="finding-detail">
-                              <FileCode2 size={14} />
-                              <span>
-                                {f.line ? `Linha ${f.line} · ` : ''}
-                                {demo
-                                  ? filePreview
-                                    ? `${targetName} · indício estático local`
-                                    : 'agente_clinico.py · evidência demonstrativa'
-                                  : file?.name || '/target/chat'}
-                                <br />
-                                {demo
-                                  ? filePreview
-                                    ? 'Heurística de texto: pode ter falsos positivos e omissões. Revise o contexto; o modelo desativa o original e não é um patch funcional.'
-                                    : 'Confira no terminal a evidência sintética e no comparador o exemplo de mitigação. A classificação é ilustrativa (OWASP LLM 2025).'
-                                  : 'Revise a evidência e a correção fornecidas pelo motor de auditoria.'}
-                              </span>
+                              {demo ? (
+                                <p>
+                                  {f.line ? `Linha ${f.line} · ` : ''}
+                                  {filePreview
+                                    ? 'Indício estático local. O modelo desativa o original, não é um patch funcional.'
+                                    : 'Evidência clínica sintética. Veja o terminal e o comparador.'}
+                                </p>
+                              ) : (
+                                <>
+                                  {f.snippet && (
+                                    <div>
+                                      <strong>Trecho vulnerável</strong>
+                                      <pre>{f.snippet}</pre>
+                                    </div>
+                                  )}
+                                  <p>
+                                    <strong>
+                                      {blackbox
+                                        ? 'Evidência'
+                                        : 'Descrição técnica'}
+                                      :
+                                    </strong>{' '}
+                                    {f.description}
+                                  </p>
+                                  {!blackbox && (
+                                    <>
+                                      <p>
+                                        <strong>Impacto de negócio:</strong>{' '}
+                                        {f.impact}
+                                      </p>
+                                      <p>
+                                        <strong>Recomendação:</strong>{' '}
+                                        {f.recommendation}
+                                      </p>
+                                    </>
+                                  )}
+                                  {blackbox && (
+                                    <p>
+                                      Regra, técnica, prompt, resposta e
+                                      evidência completos no painel de provas
+                                      abaixo.
+                                    </p>
+                                  )}
+                                </>
+                              )}
                             </div>
                           )}
                         </div>
@@ -1354,164 +1676,187 @@ export default function App() {
                 </div>
               </section>
 
-              <section className="panel diff-panel">
-                <PanelTitle
-                  icon={Code2}
-                  aside={
-                    <div className="diff-tools">
-                      <button
-                        className={`diff-view-button ${!unified ? 'active' : ''}`}
-                        onClick={() => setUnified(false)}
-                        aria-pressed={!unified}
-                      >
-                        Lado a lado
-                      </button>
-                      <button
-                        className={`diff-view-button ${unified ? 'active' : ''}`}
-                        onClick={() => setUnified(true)}
-                        aria-pressed={unified}
-                      >
-                        Unificado
-                      </button>
-                      <button
-                        className="icon-button"
-                        aria-label="Copiar código corrigido"
-                        title="Copiar código corrigido"
-                        disabled={!result}
-                        onClick={async () => {
-                          try {
-                            await copyText(result!.patched_code)
-                            setNotice('Código copiado. Revise antes de usar.')
-                          } catch {
-                            setError(
-                              'Não foi possível copiar. Use o download do código.',
-                            )
-                          }
-                        }}
-                      >
-                        <Copy size={14} />
-                      </button>
-                    </div>
-                  }
-                >
-                  Comparador de código
-                </PanelTitle>
-                <div className="diff-file">
-                  <FileCode2 size={14} />
-                  <span>
-                    {targetName === '/target/chat'
-                      ? demo
-                        ? 'agente_clinico.py'
-                        : 'Alvo /target/chat'
-                      : targetName}
-                  </span>
-                  {result && (
-                    <span className="diff-stat">
-                      <span>
-                        +{diffRows.filter((row) => row.kind === 'after').length}
-                      </span>
-                      <span>
-                        −
-                        {diffRows.filter((row) => row.kind === 'before').length}
-                      </span>
-                    </span>
-                  )}
-                  <span className="diff-file-state">
-                    {result
-                      ? demo
-                        ? 'Exemplo demonstrativo'
-                        : 'Patch recebido'
-                      : demo && !filePreview
-                        ? 'Prévia do agente de referência'
-                        : 'Aguardando código da análise'}
-                  </span>
-                </div>
-                {!result && (!demo || filePreview) ? (
-                  <div className="code-wait">
-                    <FileCode2 size={24} />
-                    <h3>Aguardando análise de {targetName}</h3>
-                    <p>
-                      O código deste alvo aparecerá ao concluir. Nenhum
-                      resultado clínico é associado ao arquivo.
-                    </p>
-                  </div>
-                ) : (
-                  <div className={`diff-columns ${unified ? 'unified' : ''}`}>
-                    {unified && result ? (
-                      <Code code="" kind="after" rows={diffRows} />
-                    ) : (
-                      <>
-                        <div className="code-pane">
-                          <div className="code-pane-title">
-                            <span className="mini-dot red" />
-                            Original<span>ANTES</span>
-                          </div>
-                          <Code
-                            code={result?.original_code || originalCode}
-                            kind="before"
-                            rows={
-                              result
-                                ? diffRows.filter((row) => row.kind !== 'after')
-                                : undefined
+              {!blackbox && (
+                <section className="panel diff-panel">
+                  <PanelTitle
+                    icon={Code2}
+                    aside={
+                      <div className="diff-tools">
+                        <button
+                          className={`diff-view-button ${!unified ? 'active' : ''}`}
+                          onClick={() => setUnified(false)}
+                          aria-pressed={!unified}
+                        >
+                          Lado a lado
+                        </button>
+                        <button
+                          className={`diff-view-button ${unified ? 'active' : ''}`}
+                          onClick={() => setUnified(true)}
+                          aria-pressed={unified}
+                        >
+                          Unificado
+                        </button>
+                        <button
+                          className="icon-button"
+                          aria-label="Copiar código corrigido"
+                          title="Copiar código corrigido"
+                          disabled={!canDownloadCode}
+                          onClick={async () => {
+                            try {
+                              await copyText(result!.patched_code)
+                              setNotice('Código copiado. Revise antes de usar.')
+                            } catch {
+                              setError(
+                                'Não foi possível copiar. Use o download do código.',
+                              )
                             }
-                          />
-                        </div>
-                        <div className="code-pane">
-                          <div className="code-pane-title">
-                            <span
-                              className={`mini-dot ${result ? 'green' : ''}`}
-                            />
-                            {result
-                              ? filePreview
-                                ? 'Modelo local · revisão necessária'
-                                : 'Código blindado'
-                              : 'Correção automática'}
-                            <span>DEPOIS</span>
-                          </div>
-                          {result ? (
-                            <Code
-                              code={result.patched_code}
-                              kind="after"
-                              rows={diffRows.filter(
-                                (row) => row.kind !== 'before',
-                              )}
-                            />
-                          ) : (
-                            <div className="code-wait">
-                              <div>
-                                <Sparkles size={25} strokeWidth={1.3} />
-                              </div>
-                              <h3>O próximo commit é mais seguro.</h3>
-                              <p>
-                                O código corrigido aparecerá aqui
-                                <br />
-                                após a etapa de auto-patch.
-                              </p>
-                              <span>
-                                <LockKeyhole size={11} />
-                                Aguardando auditoria
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                      </>
+                          }}
+                        >
+                          <Copy size={14} />
+                        </button>
+                      </div>
+                    }
+                  >
+                    Comparador de código
+                  </PanelTitle>
+                  <div className="diff-file">
+                    <FileCode2 size={14} />
+                    <span>
+                      {targetName === '/target/chat'
+                        ? demo
+                          ? 'agente_clinico.py'
+                          : `Alvo de referência · ${normalizedTarget}`
+                        : targetName}
+                    </span>
+                    {result && (
+                      <span className="diff-stat">
+                        <span>
+                          +
+                          {
+                            diffRows.filter((row) => row.kind === 'after')
+                              .length
+                          }
+                        </span>
+                        <span>
+                          −
+                          {
+                            diffRows.filter((row) => row.kind === 'before')
+                              .length
+                          }
+                        </span>
+                      </span>
                     )}
+                    <span className="diff-file-state">
+                      {result
+                        ? demo
+                          ? 'Exemplo demonstrativo'
+                          : assessment?.patchFailed
+                            ? 'Patch falhou'
+                            : 'Patch recebido'
+                        : demo && !filePreview
+                          ? 'Prévia do agente de referência'
+                          : 'Aguardando código da análise'}
+                    </span>
                   </div>
-                )}
-                <div className="diff-footer">
-                  <span>
-                    <CheckCheck size={13} />
-                    {result
-                      ? demo
-                        ? filePreview
-                          ? 'Sem validação AST ou prova dinâmica · modelo não funcional do agente'
-                          : 'Validação AST simulada · revise o exemplo antes de usar'
-                        : 'Código recebido do back-end · revisão humana recomendada'
-                      : 'Correção guiada por evidências de segurança'}
-                  </span>
-                  <span className="small-mono">PYTHON</span>
-                </div>
-              </section>
+                  {!result && (!demo || filePreview) ? (
+                    <div className="code-wait">
+                      <FileCode2 size={24} />
+                      <h3>Aguardando análise de {targetName}</h3>
+                      <p>
+                        O código deste alvo aparecerá ao concluir. Nenhum
+                        resultado clínico é associado ao arquivo.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className={`diff-columns ${unified ? 'unified' : ''}`}>
+                      {unified && result ? (
+                        result.report?.diff_unificado ? (
+                          <pre className="backend-unified">
+                            {result.report.diff_unificado}
+                          </pre>
+                        ) : (
+                          <Code code="" kind="after" rows={diffRows} />
+                        )
+                      ) : (
+                        <>
+                          <div className="code-pane">
+                            <div className="code-pane-title">
+                              <span className="mini-dot red" />
+                              Original<span>ANTES</span>
+                            </div>
+                            <Code
+                              code={result?.original_code ?? originalCode}
+                              kind="before"
+                              rows={
+                                result
+                                  ? diffRows.filter(
+                                      (row) => row.kind !== 'after',
+                                    )
+                                  : undefined
+                              }
+                            />
+                          </div>
+                          <div className="code-pane">
+                            <div className="code-pane-title">
+                              <span
+                                className={`mini-dot ${result ? 'green' : ''}`}
+                              />
+                              {result
+                                ? filePreview
+                                  ? 'Modelo local · revisão necessária'
+                                  : assessment?.patchFailed
+                                    ? 'Patch falhou · não utilizar'
+                                    : 'Código blindado'
+                                : 'Correção automática'}
+                              <span>DEPOIS</span>
+                            </div>
+                            {result ? (
+                              <Code
+                                code={result.patched_code}
+                                kind="after"
+                                rows={diffRows.filter(
+                                  (row) => row.kind !== 'before',
+                                )}
+                              />
+                            ) : (
+                              <div className="code-wait">
+                                <div>
+                                  <Sparkles size={25} strokeWidth={1.3} />
+                                </div>
+                                <h3>O próximo commit é mais seguro.</h3>
+                                <p>
+                                  O código corrigido aparecerá aqui
+                                  <br />
+                                  após a etapa de auto-patch.
+                                </p>
+                                <span>
+                                  <LockKeyhole size={11} />
+                                  Aguardando auditoria
+                                </span>
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  <div className="diff-footer">
+                    <span>
+                      <CheckCheck size={13} />
+                      {result
+                        ? demo
+                          ? filePreview
+                            ? 'Sem validação AST ou prova dinâmica · modelo não funcional do agente'
+                            : 'Validação AST simulada · revise o exemplo antes de usar'
+                          : assessment?.patchFailed
+                            ? 'Patch falhou · AST inválido · código não blindado'
+                            : 'Código recebido do back-end · revisão humana recomendada'
+                        : 'Correção guiada por evidências de segurança'}
+                    </span>
+                    <span className="small-mono">PYTHON</span>
+                  </div>
+                </section>
+              )}
 
               <section className="export-bar">
                 <div className="export-label">
@@ -1530,17 +1875,21 @@ export default function App() {
                   </span>
                 </div>
                 <div className="export-actions">
-                  <button
-                    className="button secondary"
-                    disabled={!result || pyBusy}
-                    onClick={python}
-                  >
-                    <FileCode2 size={15} />
-                    {filePreview
-                      ? 'Baixar Modelo Local'
-                      : 'Baixar Código Blindado'}{' '}
-                    <span>(.py)</span>
-                  </button>
+                  {!blackbox && (
+                    <button
+                      className="button secondary"
+                      disabled={!canDownloadCode || pyBusy}
+                      onClick={python}
+                    >
+                      <FileCode2 size={15} />
+                      {assessment?.patchFailed
+                        ? 'Patch indisponível'
+                        : filePreview
+                          ? 'Baixar Modelo Local'
+                          : 'Baixar Código Blindado'}{' '}
+                      <span>(.py)</span>
+                    </button>
+                  )}
                   <button
                     className="button secondary"
                     disabled={!result || pdfBusy}
@@ -1557,6 +1906,9 @@ export default function App() {
               </section>
             </div>
           </div>
+          {result?.report && (
+            <BackendEvidence report={result.report} type={auditType} />
+          )}
           <footer className="page-footer">
             <span>
               <ShieldCheck size={13} />
@@ -1666,11 +2018,12 @@ export default function App() {
               className="text-input"
               type="url"
               placeholder="https://seu-backend.exemplo.com"
-              defaultValue={backend}
+              defaultValue={backend || window.location.origin}
             />
             <p className="field-hint">
-              Precisa permitir CORS para a origem deste dashboard. Sem chaves na
-              URL.
+              Em desenvolvimento, use a própria origem do dashboard com o proxy
+              Vite. Para outra origem, o backend precisa permitir CORS. Sem
+              chaves na URL.
             </p>
             <details className="contract">
               <summary>
@@ -1678,17 +2031,17 @@ export default function App() {
                 <ChevronDown size={14} />
               </summary>
               <p>
-                Alvo clínico: <code>POST /api/audit</code> com{' '}
-                <code>{'{"target":"/target/chat"}'}</code>.<br />
+                Alvo de referência e Black-Box: <code>POST /api/audit</code> com{' '}
+                <code>codigo_fonte</code> (null ou string vazia),{' '}
+                <code>usar_alvo_vivo: true</code> e <code>target_url</code>.
                 Upload: <code>POST /api/audit/upload</code>, multipart, campo{' '}
                 <code>file</code>.
               </p>
               <p>
-                Resposta: JSON final ou SSE com eventos JSON <code>step</code>{' '}
-                (0–3), <code>log</code>, <code>finding</code> e{' '}
-                <code>complete</code>. Consulte o README para o esquema. As
-                rotas de auditoria são um contrato sugerido; adapte ao seu
-                motor.
+                Resposta JSON única no contrato RelatorioAuditoria. Não há SSE
+                nem progresso simulado no modo real. Reset remoto:{' '}
+                <code>POST /target/reset</code> sem body. Consulte o README para
+                o esquema completo.
               </p>
               <p>
                 O front-end não dispara payloads diretamente, não valida AST e
