@@ -1,4 +1,4 @@
-# Sentinel · AppSec Agent
+# AppSec Agent
 
 Dashboard React e TypeScript para a demonstração de um Autonomous AppSec Agent for AI. UI em português e paleta `#0B132B`, `#1C2541`, `#3A506B`, `#5BC0DE`.
 
@@ -6,8 +6,8 @@ Dashboard React e TypeScript para a demonstração de um Autonomous AppSec Agent
 
 Node.js 24 LTS e npm. Instale com `npm ci`; desenvolvimento com `npm run dev`.
 
-- `/`: landing page de apresentação, com simulação local e exemplos de código e relatório para baixar.
-- `/auditoria`: dashboard existente. O link **Abrir dashboard** na landing page leva a essa rota.
+- `/`: landing com **Iniciar demonstração** (abre o dashboard e roda o cenário fictício) e **Analisar meu código** (valida um `.py` de até 1 MB e abre o dashboard sem iniciar a análise).
+- `/auditoria`: dashboard. Clique em **Pré-analisar arquivo** para analisar localmente o código selecionado, sem enviá-lo ou executá-lo.
 
 Alternar entre as páginas na mesma aba mantém a seleção de arquivo e a auditoria em andamento.
 
