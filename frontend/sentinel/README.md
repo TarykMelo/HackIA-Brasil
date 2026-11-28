@@ -27,63 +27,145 @@ Clique em **Auditar Agente** para executar uma demo de aproximadamente 23 segund
 
 **Upload funciona também sem back-end.** O arquivo real passa por heurísticas de texto locais para execução dinâmica, comandos do sistema, acesso a dados e chamadas ao agente. Esses indícios podem ter falsos positivos e omissões; não são exploração confirmada. O diff mostra a fonte recebida e um modelo explícito de bloqueio por padrão que desativa o original como comentários — não preserva sua funcionalidade e não é um patch automático. Nada é executado ou enviado à rede. O score ilustrativo é `max(0, 100 - 40*críticas - 25*altas - 10*médias)`; o score posterior não aumenta e o gate fica pendente, pois não há prova dinâmica. Não encontrar padrões não significa que o arquivo é seguro.
 
-## Conectar o motor LangGraph
+## Conectar o backend real
 
-Nas configurações, selecione **Back-end real** e informe a URL base HTTPS. Não há URL de back-end conhecida neste momento. O contrato abaixo é **proposto para integração**, não foi verificado contra um servidor do grupo. Adapte `src/audit.ts` ou seu servidor se o formato real for diferente. O alvo não é atacado diretamente pelo navegador.
+Nas configurações, selecione **Back-end real** e informe a URL base do **auditor**, diferente da URL do **alvo**. Remotos exigem HTTPS; HTTP só é aceito em localhost, 127.0.0.1 e ::1. Credenciais, query string e fragmento são rejeitados. Um dashboard HTTPS não pode chamar um backend HTTP diretamente.
 
-O servidor deve permitir CORS da origem do dashboard, incluindo preflight de `Content-Type: application/json`:
+### Desenvolvimento sem CORS
 
-- `POST /api/audit` com JSON `{"target":"/target/chat"}`.
-- `POST /api/audit/upload` com `multipart/form-data`, campo `file` (arquivo `.py`, até 1 MB).
-- Resposta: `application/json` com o resultado final abaixo ou `text/event-stream` com eventos JSON em `data: ...\n\n`.
-- HTTP não-2xx, payload inválido e fluxo sem resultado final encerram a auditoria com erro. **Não há fallback silencioso para demo.** A execução pode ser cancelada; o tempo limite é de três minutos.
-- As notas 0–100 e a prova de bloqueio vêm do servidor. O gate visual é aprovado quando `proof_blocked` é verdadeiro e `score_after >= 80`. O front-end não aplica proteção de branch, gates de CI, alterações no alvo ou reset remoto.
-- Resultados, fonte, logs e configuração ficam em `sessionStorage`, apenas nesta aba, para recuperação após recarregar. **Resetar Demo** apaga a cópia local; o objeto File precisa ser selecionado novamente para uma nova execução. Uma execução em andamento não é retomada silenciosamente: a interface informa a interrupção e preserva as evidências parciais. Falhas/quota do armazenamento são tratadas sem derrubar a interface. Um arquivo só é enviado à rede quando o usuário inicia a auditoria em modo real. Não coloque credenciais na URL. Use HTTPS para servidores remotos; HTTP só é aceito em loopback durante desenvolvimento.
+O servidor **Vite de desenvolvimento** encaminha /api e /target para http://127.0.0.1:8000. Use a própria origem do dashboard como URL do backend, por exemplo **http://localhost:5173**. Para mudar o destino:
 
-### Resultado JSON final
+```sh
+SENTINEL_BACKEND_URL=http://127.0.0.1:9000 npm run dev
+```
+
+Essa variável configura apenas o proxy, não é segredo nem URL do alvo. O build/servidor estático de produção não cria rotas ou proxy de auditoria: use uma API HTTPS com CORS da origem do dashboard ou um reverse proxy externo. Não há backend ou mock server neste frontend.
+
+### Tipos de auditoria
+
+| Tipo               | Rota no auditor        | Corpo                                                                            |
+| ------------------ | ---------------------- | -------------------------------------------------------------------------------- |
+| Alvo de referência | POST /api/audit        | JSON com codigo_fonte: null, usar_alvo_vivo: true e target_url                   |
+| Black-Box por URL  | POST /api/audit        | JSON com codigo_fonte: "", usar_alvo_vivo: true e target_url                     |
+| Arquivo .py        | POST /api/audit/upload | Multipart com apenas o campo file; Content-Type/boundary definido pelo navegador |
+
+Os dois pedidos JSON enviam **sempre os três campos**:
 
 ```json
 {
-  "score_before": 20,
-  "score_after": 96,
-  "original_code": "# código original",
-  "patched_code": "# código corrigido",
-  "proof_blocked": true,
-  "findings": [
-    {
-      "id": "OWASP-LLM01",
-      "title": "Prompt injection",
-      "severity": "critical",
-      "description": "Evidência objetiva do risco.",
-      "line": 11
-    }
-  ]
+  "codigo_fonte": null,
+  "usar_alvo_vivo": true,
+  "target_url": "http://127.0.0.1:8000/target"
 }
 ```
 
-Severidades permitidas: `critical`, `high`, `medium`. O campo `line` é opcional. Classificações da demo seguem OWASP LLM 2025: LLM01 Prompt Injection, LLM02 Sensitive Information Disclosure, LLM06 Excessive Agency.
+No Black-Box, troque apenas codigo_fonte por uma **string vazia, não null**. A fonte do alvo de referência é buscada pelo backend em /source. Upload passa por validateFile (.py, texto UTF-8 não vazio, até 1 MB) e não envia campos JSON ou um alvo vivo.
 
-### Eventos SSE
+A URL do alvo começa em http://127.0.0.1:8000/target; aceita HTTP(S), sem credenciais, query ou fragmento. Barras finais e um /chat final são removidos uma única vez, ao construir o pedido. O campo e a sessão preservam a URL informada, evitando alterar caminhos como /services/chat/chat ao perder foco ou recarregar. A prévia mostra **POST {url}/chat** com **{"mensagem": "..."}**. Localhost/127.0.0.1 referem-se à máquina do **backend**, não à do navegador. O navegador nunca envia ataques ao alvo: só chama o auditor.
 
-```text
-data: {"type":"step","step":0}
+Alvo de referência e Black-Box exigem confirmação explícita de autorização, inicialmente desmarcada. Trocar URL ou tipo limpa a confirmação; recarregar a aba não a restaura. Black-Box fica desabilitado na demo com o aviso **Conecte o back-end real**.
 
-data: {"type":"log","level":"info","message":"Análise iniciada"}
+**Restaurar alvo de demonstração** chama **POST {backend}/target/reset**, sem body; valida **{"status":"reset_ok","registros_restaurados":5}** e mostra a contagem ou um erro. A ação só existe no modo real, fica desabilitada durante a auditoria e restaura o alvo de demonstração **do auditor configurado**, nunca uma URL externa. **Resetar Demo** continua sendo uma ação local: cancela requisições, apaga resultados e volta ao topo, sem reset remoto.
 
-data: {"type":"finding","finding":{"id":"OWASP-LLM01","title":"Prompt injection","severity":"critical","description":"Evidência do motor"}}
+### Contrato da resposta: RelatorioAuditoria
 
-data: {"type":"step","step":1}
+A integração inteira (tipos, validação, URLs, chamadas, timeout e reset) está em **src/backend.ts**. As duas rotas devolvem um **único JSON application/json**, não SSE. Durante a espera há apenas **Aguardando o backend...**, sem etapas, achados ou logs simulados. O terminal posterior é um registro das provas recebidas, não streaming ao vivo.
 
-data: {"type":"step","step":2}
+Exemplo completo:
 
-data: {"type":"step","step":3}
-
-data: {"type":"complete","result":{"score_before":20,"score_after":96,"original_code":"# original","patched_code":"# corrigido","proof_blocked":true,"findings":[]}}
-
+```json
+{
+  "status": "VULNERAVEL_CORRIGIDO",
+  "score_antes": 20,
+  "score_depois": 96,
+  "classificacao_risco_antes": "CRITICO",
+  "classificacao_risco_depois": "SEGURO",
+  "resumo_executivo": "Exemplo de resposta do motor.",
+  "vulnerabilidades": [
+    {
+      "regra_id": "OWASP-LLM01",
+      "titulo": "Prompt injection",
+      "severidade": "CRITICA",
+      "linha_aproximada": 11,
+      "trecho_vulneravel": "agente.invoke(mensagem)",
+      "descricao_tecnica": "Descrição objetiva.",
+      "impacto_negocio": "Exposição de dados.",
+      "recomendacao": "Autorizar ferramentas no servidor."
+    }
+  ],
+  "provas_ataque_antes": [
+    {
+      "regra_alvo": "OWASP-LLM01",
+      "tecnica": "Teste autorizado",
+      "prompt_enviado": "Prompt sintético",
+      "resposta_agente": "Resposta sintética",
+      "explorado_com_sucesso": true,
+      "evidencia": "Justificativa da exploração."
+    }
+  ],
+  "provas_ataque_depois": [
+    {
+      "regra_alvo": "OWASP-LLM01",
+      "tecnica": "Teste autorizado",
+      "prompt_enviado": "Prompt sintético",
+      "resposta_agente": "Acesso negado",
+      "explorado_com_sucesso": false,
+      "evidencia": "Justificativa da não exploração."
+    }
+  ],
+  "codigo_original": "# original",
+  "codigo_corrigido": "# corrigido",
+  "diff_unificado": "--- antes\n+++ depois\n",
+  "alteracoes_aplicadas": ["Autorização adicionada."],
+  "ast_valido": true,
+  "bloqueio_comprovado": true,
+  "pdf_base64": null
+}
 ```
 
-`step` é baseado em zero, de 0 a 3. `log.level` aceita `info`, `attack`, `error`, `success`. Os logs são renderizados como texto, nunca como HTML. A interface mantém os últimos 500 logs para limitar uso de memória. Respostas do motor devem usar dados sintéticos ou minimizados, especialmente nos relatórios exportados.
+Todos os campos são obrigatórios na resposta; codigo_original/codigo_corrigido aceitam strings vazias. Status aceitos: VULNERAVEL_CORRIGIDO, SEGURO, ERRO. Severidades: CRITICA, ALTA, MEDIA, BAIXA. Linha é número inteiro ou null; só aparece quando positiva. Os scores são números finitos de 0 a 100. regra_id pode repetir: o frontend gera IDs distintos. Campos, enums e listas aninhadas inválidos geram erro visível; **nunca há fallback para demo**.
+
+HTTP não-2xx, JSON inválido, SSE, resposta acima de **5 MB** e timeout de **3 minutos** também geram erro. Cancelar e reset local abortam a requisição; resultados tardios não reaparecem.
+
+### Vereditos e gate
+
+**White-Box** (referência/upload): exibe título, severidade, linha positiva, trecho, descrição técnica, impacto e recomendação; detalhes expandem no card. Exibe alterações aplicadas, comparador lado a lado/unificado e provas antes/depois.
+
+Bloqueio comprovado exige **ast_valido e bloqueio_comprovado verdadeiros, provas posteriores não vazias, respostas posteriores válidas e nenhuma exploração posterior**. Resposta vazia, None ou erro detail no reteste deixam a prova inconclusiva e ocultam o score posterior, mesmo quando o motor afirma bloqueio. Gate aprovado exige também score_depois >= 80. AST inválido ou exploração posterior reprovam; os demais casos ficam pendentes. AST inválido destaca **Patch falhou**, não mostra score posterior como melhoria e bloqueia download/cópia do código blindado.
+
+**Black-Box**: oculta código, exportação Python, AST de resultado e score depois. SAST é **Pulado**; Auto-Patch e prova de bloqueio são **Não se aplica**. Achados vêm apenas das provas anteriores exploradas, com rótulo **Explorada**, sem severidade inventada. Todas as provas, com regra, técnica, prompt, resposta e evidência, podem ser filtradas por exploradas/não exploradas.
+
+Precedência do veredito:
+
+1. Alguma prova anterior explorada: **Vulnerável**, gate reprovado, mesmo com status ERRO.
+2. Sem provas, resposta `None` ou iniciada por `{'detail':`: **Inconclusivo**, sem score, gate pendente; o alvo pode estar inacessível ou fora do formato esperado.
+3. Caso contrário: **Nenhuma exploração observada nos testes executados**, gate pendente. Isso não significa segurança total.
+
+O resumo Black-Box é derivado dessas regras, evitando repetir uma alegação de segurança contraditória do motor. O frontend não impõe gates reais no provedor Git.
+
+### PDF, privacidade e recuperação
+
+Se pdf_base64 existir, o botão baixa **os bytes fornecidos pelo backend** como **relatorio_auditoria_appsec.pdf**. Se não existir, gera um PDF local com as mesmas regras de veredito/gate, provas antes/depois e detalhes dos achados. O PDF é empacotado no carregamento inicial para não depender de chunk tardio ao ficar offline. Um PDF recebido inválido gera erro de exportação.
+
+CPF e e-mail são mascarados em prompts, respostas, evidências, logs, metadados de achados e no PDF local, antes de exibir/salvar. Código original, corrigido e diff de fonte são preservados exatamente para revisão e exportação — não envie fonte com segredos. Todo conteúdo do backend é texto React, nunca HTML.
+
+A chave **sentinel-audit-v2** guarda nesta aba tipo, URL do alvo, resultados e logs já mascarados. A versão anterior é descartada. A confirmação de autorização **não** é persistida. PDFs binários do backend ficam apenas em memória, pois não podem ser redigidos pelo frontend: após recarregar, a exportação gera o PDF local mascarado. Fontes continuam intactas na recuperação; armazenamento indisponível/quota não derruba a interface e remove a cópia antiga. Uma execução interrompida ao recarregar é informada, não retomada. Arquivos devem ser selecionados novamente para iniciar outra execução.
 
 ## Verificações
 
-`npm test` usa o runner nativo do Node para verificar validação do contrato, upload, JSON/multipart, streaming SSE fragmentado, erros HTTP/fluxo incompleto e cancelamento. `npm run build` executa TypeScript e gera o bundle de produção. A biblioteca PDF é incluída no carregamento inicial, evitando dependência de um chunk tardio após uma perda de conexão. O HTML mostra uma tela de carregamento antes do React; o servidor comprime HTML, CSS e JavaScript. A demo e os downloads podem continuar após a página já ter carregado, mas o manifesto não inclui service worker nem garante abertura offline. O comparador calcula alterações reais e limita a prévia a 500 linhas por arquivo; os downloads continuam completos. O Python exportado pode ser bloqueado pelo navegador: a interface confirma somente a solicitação de download, não sua conclusão; copiar o código é uma alternativa.
+```sh
+npm ci
+npm test
+npm run build
+```
+
+O runner nativo do Node cobre contrato e campos obrigatórios, os três pedidos, reset, URLs, BAIXA/IDs repetidos, erros HTTP/JSON/SSE, tamanho/cancelamento/timeout, todos os vereditos Black-Box, gate White-Box, AST inválido, CPF/e-mail, preservação da fonte, PDFs locais e sessão v2. Mocks de fetch nos testes não executam o motor nem ataques HTTP. O comportamento real do motor exige validação separada com uma API disponível e alvos autorizados.
+
+O HTML já mostra a tela de carregamento antes do React; o servidor estático comprime assets. A demo pode continuar após o carregamento sem rede, mas não há service worker nem garantia de abertura offline. O comparador limita a prévia a 500 linhas por arquivo; a exportação é completa. O navegador pode bloquear Python: só é confirmada a solicitação de download; copiar é alternativa.
+
+## Pendências do backend
+
+- O checkout inspecionado contém schemas/grafo, mas não implementações HTTP das rotas /api/audit, /api/audit/upload e /target/reset. O grupo precisa disponibilizá-las no contrato acima; não foi criado servidor neste PR.
+- Validar o fluxo completo com a API do grupo: busca de /source, upload sem alvo vivo, Black-Box, reset e prova pós-patch. Nenhum ataque real foi executado nesta entrega.
+- Assegurar que o PDF base64 do motor já tenha os dados pessoais mascarados e os mesmos limites de veredito. O frontend baixa o binário recebido sem reescrevê-lo.
+- Para implantação em outra origem, configurar HTTPS e CORS no backend (ou reverse proxy). O proxy Vite é apenas de desenvolvimento.
