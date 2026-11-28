@@ -1,4 +1,5 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { wrapPdfText } from './pdf-text.ts'
 import type { AuditResult } from './audit'
 
 export async function exportPdf(
@@ -15,9 +16,13 @@ export async function exportPdf(
     y = 790
   const safe = (text: string) => text.replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '-')
   const line = (text: string, size = 11, heading = false) => {
-    const words = safe(text).split(/\s+/)
-    let row = ''
-    const flush = () => {
+    const textFont = heading ? bold : font
+    const rows = wrapPdfText(
+      safe(text),
+      (value) => textFont.widthOfTextAtSize(value, size),
+      495,
+    )
+    for (const row of rows) {
       if (y < 60) {
         page = pdf.addPage([595, 842])
         y = 790
@@ -26,22 +31,11 @@ export async function exportPdf(
         x: 48,
         y,
         size,
-        font: heading ? bold : font,
+        font: textFont,
         color: rgb(0.07, 0.12, 0.23),
       })
       y -= size + 9
-      row = ''
     }
-    for (const word of words) {
-      if (
-        (heading ? bold : font).widthOfTextAtSize(`${row} ${word}`, size) >
-          495 &&
-        row
-      )
-        flush()
-      row += `${row ? ' ' : ''}${word}`
-    }
-    if (row) flush()
   }
   line('SENTINEL / APPSEC AGENT', 12, true)
   y -= 16
