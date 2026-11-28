@@ -414,6 +414,7 @@ export default function App() {
             <span className="brand-label">APPSEC AGENT</span>
           </a>
           <div className="topbar-right">
+            <button className="icon-button mobile-help" aria-label="Ajuda e documentação" onClick={() => setModal('help')}><CircleHelp size={18} /></button>
             <span className="environment">
               <span className="dot" />
               {demo ? 'Ambiente demonstrativo' : 'Integração configurada'}
