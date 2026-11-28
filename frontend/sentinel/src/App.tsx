@@ -1116,6 +1116,38 @@ export default function App({ active }: { active: boolean }) {
               </strong>{' '}
               {demo ? '· simulado' : '· o frontend não aplica gates no Git'}
             </span>
+            {done && !targetOpen && (
+              <div className="result-actions">
+                <button
+                  className="text-action"
+                  disabled={busy}
+                  aria-controls="audit-target"
+                  aria-expanded={targetOpen}
+                  onClick={() => {
+                    setTargetOpen(true)
+                    requestAnimationFrame(() => {
+                      const target = document.getElementById('audit-target')
+                      target?.scrollIntoView({
+                        block: 'start',
+                        behavior: 'smooth',
+                      })
+                      target?.focus({ preventScroll: true })
+                    })
+                  }}
+                >
+                  Alterar alvo
+                </button>
+                <button
+                  className="text-action"
+                  disabled={busy}
+                  onClick={(event) => {
+                    if (event.detail < 2) void audit()
+                  }}
+                >
+                  <Play size={12} /> Auditar novamente
+                </button>
+              </div>
+            )}
           </div>
           {!demo && running && (
             <div className="backend-wait" role="status">

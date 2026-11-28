@@ -501,6 +501,16 @@
 #audit-page .audit-assurance strong {
   color: var(--text);
 }
+#audit-page .result-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+#audit-page .result-actions .text-action {
+  padding: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
 #audit-page .green-text,
 #audit-page .audit-assurance .green-text {
   color: var(--green);
