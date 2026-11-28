@@ -1065,18 +1065,7 @@ export default function App({ active }: { active: boolean }) {
                 <button
                   className="button subtle"
                   disabled={busy}
-                  onClick={() => {
-                    selectAuditType('upload')
-                    setTargetOpen(true)
-                    requestAnimationFrame(() => {
-                      const target = document.getElementById('audit-target')
-                      target?.scrollIntoView({
-                        block: 'start',
-                        behavior: 'smooth',
-                      })
-                      target?.focus({ preventScroll: true })
-                    })
-                  }}
+                  onClick={() => fileInput.current?.click()}
                 >
                   +&nbsp; Testar novo arquivo
                 </button>
