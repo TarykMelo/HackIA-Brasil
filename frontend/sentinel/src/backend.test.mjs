@@ -341,6 +341,17 @@ test('White-Box gate requires AST, backend blocking flag, nonempty clean post pr
   )
   assert.equal(assessReport(auditReport(), 'upload').proofBlocked, true)
 })
+test('failed or missing retest responses never prove blocking despite positive AST/score/flags', () => {
+  for (const resposta_agente of ['None', '   ', "{'detail': 'sandbox error'}", '{"detail":"failed"}']) {
+    const report = auditReport({ provas_ataque_depois: [attackProof({ resposta_agente })] })
+    const assessment = assessReport(report, 'reference')
+    assert.equal(assessment.gate, 'pending')
+    assert.equal(assessment.proofBlocked, false)
+    assert.equal(assessment.showAfter, false)
+    assert.equal(assessment.title, 'Sem prova dinâmica')
+    assert.equal(toAuditResult(report, 'upload').proof_blocked, false)
+  }
+})
 test('masks CPF and email in all proof fields and logs, but never modifies full source or diff', () => {
   const pii = '123.456.789-09 12345678909 paciente+test@example.test'
   assert.equal(

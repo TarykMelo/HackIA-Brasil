@@ -216,6 +216,10 @@ export interface Assessment {
   showScores: boolean
   showAfter: boolean
 }
+function inconclusiveReply(proof: ProvaAtaque): boolean {
+  const reply = proof.resposta_agente.trim()
+  return !reply || reply === 'None' || /^\{\s*['"]detail['"]\s*:/.test(reply)
+}
 export function assessReport(
   report: RelatorioAuditoria,
   type: AuditType,
@@ -233,11 +237,7 @@ export function assessReport(
       }
     const inconclusive =
       !report.provas_ataque_antes.length ||
-      report.provas_ataque_antes.some(
-        (p) =>
-          p.resposta_agente.trim() === 'None' ||
-          p.resposta_agente.trimStart().startsWith("{'detail':"),
-      )
+      report.provas_ataque_antes.some(inconclusiveReply)
     return {
       title: inconclusive
         ? 'Inconclusivo'
@@ -255,11 +255,13 @@ export function assessReport(
   const exploredAfter = report.provas_ataque_depois.some(
     (p) => p.explorado_com_sucesso,
   )
+  const inconclusiveAfter = report.provas_ataque_depois.some(inconclusiveReply)
   const blocked =
     report.ast_valido &&
     report.bloqueio_comprovado &&
     report.provas_ataque_depois.length > 0 &&
-    !exploredAfter
+    !exploredAfter &&
+    !inconclusiveAfter
   const gate =
     !report.ast_valido || exploredAfter
       ? 'failed'
@@ -278,11 +280,13 @@ export function assessReport(
     proofBlocked: blocked,
     patchFailed: !report.ast_valido,
     showScores: true,
-    showAfter: report.ast_valido,
+    showAfter: report.ast_valido && !inconclusiveAfter,
     reason: !report.ast_valido
       ? 'AST inválido. O código não deve ser apresentado como blindado.'
       : exploredAfter
         ? 'Uma prova posterior ainda explora o alvo.'
+        : inconclusiveAfter
+          ? 'Uma prova posterior não contém resposta válida do alvo; o bloqueio é inconclusivo.'
         : gate === 'passed'
           ? 'AST válido, provas posteriores sem exploração e score depois ≥ 80.'
           : blocked
