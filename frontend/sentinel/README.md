@@ -35,10 +35,12 @@ Nas configurações, selecione **Back-end real** e informe a URL base do **audit
 
 ### Desenvolvimento sem CORS
 
-O servidor **Vite de desenvolvimento** encaminha `/health`, `/api` e `/target` para http://127.0.0.1:8000. Use a própria origem do dashboard como URL do backend, por exemplo **http://localhost:5173**. Para mudar o destino:
+Na `main`, `python run.py` inicia o auditor em `http://127.0.0.1:8000`, destino padrão de `/health`, `/api` e `/target` no Vite. Use a própria origem do dashboard como URL do back-end, por exemplo **http://localhost:5173**.
+
+Se iniciar com `python -m auditor.api`, o auditor usa a porta `8080`. Nesse caso, inicie o Vite assim:
 
 ```sh
-SENTINEL_BACKEND_URL=http://127.0.0.1:9000 npm run dev
+SENTINEL_BACKEND_URL=http://127.0.0.1:8080 npm run dev
 ```
 
 Essa variável configura apenas o proxy, não é segredo nem URL do alvo. O build/servidor estático de produção não cria rotas ou proxy de auditoria: use uma API HTTPS com CORS da origem do dashboard ou um reverse proxy externo. Não há backend ou mock server neste frontend.
