@@ -480,7 +480,7 @@ export default function App() {
           backend,
           auditType === 'upload'
             ? { type: 'upload', file: file! }
-            : { type: auditType, targetUrl: normalizedTarget, authorized },
+            : { type: auditType, targetUrl, authorized },
           abort.signal,
         )
         if (id !== runId.current || abort.signal.aborted) return
@@ -1264,9 +1264,6 @@ export default function App() {
                             clearResults()
                             setTargetUrl(event.target.value)
                             setAuthorized(false)
-                          }}
-                          onBlur={() => {
-                            if (normalizedTarget) setTargetUrl(normalizedTarget)
                           }}
                         />
                         <p className="field-hint" id="target-url-help">

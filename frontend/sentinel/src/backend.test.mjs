@@ -79,6 +79,14 @@ for (const [type, codigo_fonte] of [
     assert.equal(calls, 1)
   })
 }
+test('normalizes a nested chat endpoint exactly once when constructing the request', async () => {
+  const targetUrl = 'https://example.test/services/chat/chat/'
+  globalThis.fetch = async (_url, init) => {
+    assert.equal(JSON.parse(init.body).target_url + '/chat', targetUrl.replace(/\/$/, ''))
+    return Response.json(auditReport())
+  }
+  await runRemote('https://backend.example', { type: 'reference', targetUrl, authorized: true }, signal())
+})
 test('upload uses only the file multipart field, validates content, and leaves Content-Type to fetch', async () => {
   const file = new File(['# source'], 'agente.py')
   let calls = 0

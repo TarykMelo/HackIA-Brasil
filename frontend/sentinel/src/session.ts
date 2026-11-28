@@ -31,7 +31,10 @@ function safeSnapshot(value: Snapshot): Snapshot {
   if (result?.report) result.report = { ...result.report, pdf_base64: null }
   let targetUrl = DEFAULT_TARGET
   try {
-    targetUrl = normalizeTargetUrl(value.targetUrl)
+    normalizeTargetUrl(value.targetUrl)
+    // Preserve the user's input, not a base that could lose another /chat
+    // suffix when the session is restored or the request is constructed.
+    targetUrl = value.targetUrl.trim()
   } catch {
     /* Do not save incomplete URL edits. */
   }

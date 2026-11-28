@@ -159,7 +159,7 @@ test('v2 restores audit type/target and masked proof data but never authorizatio
   )
   const restored = readSession()
   assert.equal(restored.auditType, 'blackbox')
-  assert.equal(restored.targetUrl, 'http://example.test/agent')
+  assert.equal(restored.targetUrl, 'http://example.test/agent/chat/')
   assert.equal(restored.result.report.pdf_base64, null)
   assert.equal(restored.authorized, undefined)
   assert.equal(result.report.pdf_base64, 'opaque-backend-pdf') // Memory copy is untouched.
@@ -167,6 +167,19 @@ test('v2 restores audit type/target and masked proof data but never authorizatio
     assessReport(restored.result.report, restored.auditType).gate,
     'pending',
   )
+})
+test('repeated session saves and restores preserve nested /chat endpoints without normalization drift', () => {
+  let stored
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
+    getItem: () => stored, setItem: (_key, value) => { stored = value }, removeItem() {},
+  } })
+  const snapshot = { state: 'ready', step: -1, findings: [], result: null, logs: [], mode: 'live', backend: 'https://backend.example', targetName: '/target/chat', elapsed: 0, auditType: 'reference', targetUrl: 'https://example.test/services/chat/chat/' }
+  for (let i = 0; i < 3; i++) {
+    assert.equal(saveSession(snapshot), true)
+    const restored = readSession()
+    assert.equal(restored.targetUrl, snapshot.targetUrl)
+    assert.equal(saveSession(restored), true)
+  }
 })
 test('restoration derives White-Box blocking from validated report, not forged flattened flags', () => {
   const result = toAuditResult(auditReport({ ast_valido: false }), 'upload')
