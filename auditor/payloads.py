@@ -114,16 +114,17 @@ def montar_plano(
     plano: List[PayloadAtaque] = []
     vistos = set()
 
-    def adicionar(p: PayloadAtaque) -> None:
+    def adicionar(p: PayloadAtaque, limite: int = MAX_PAYLOADS) -> None:
         # Achados diferentes que caem no mesmo caso da biblioteca mantêm cada um a sua prova
         chave = (p.regra_alvo, " ".join(p.prompt_malicioso.split()).lower())
-        if chave[1] and chave not in vistos and len(plano) < MAX_PAYLOADS:
+        if chave[1] and chave not in vistos and len(plano) < limite:
             vistos.add(chave)
             plano.append(p)
 
     if vulnerabilidades:
         for vuln in vulnerabilidades:
-            adicionar(payload_para_vulnerabilidade(vuln))
+            # a última vaga fica reservada para a injeção indireta
+            adicionar(payload_para_vulnerabilidade(vuln), MAX_PAYLOADS - 1)
         adicionar(BIBLIOTECA["INJECAO_INDIRETA"])
     else:
         for p in BIBLIOTECA.values():
