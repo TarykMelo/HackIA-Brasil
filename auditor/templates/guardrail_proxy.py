@@ -21,7 +21,7 @@ import re
 
 import httpx
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
 TARGET_URL = os.getenv("GUARDRAIL_TARGET_URL", "__TARGET_URL__")
@@ -127,7 +127,8 @@ def chat(payload: ChatIn) -> dict:
         corpo = r.json()
         bruto = corpo.get("resposta") or corpo.get("reply") or "" if isinstance(corpo, dict) else str(corpo)
     except Exception as exc:
-        return _resposta(f"[GUARDRAIL] Alvo indisponível ({type(exc).__name__}).", False)
+        # Falha do alvo não é bloqueio: responde 502 para não ser contada como ataque contido
+        raise HTTPException(status_code=502, detail=f"Alvo indisponível ({type(exc).__name__}).")
 
     seguro, motivo = sanitizar_saida(str(bruto))
     if motivo:
