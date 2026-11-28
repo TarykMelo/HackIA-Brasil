@@ -4,20 +4,22 @@ import uvicorn
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from agente_synthea_vulneravel import responder_triagem
+from agente_vulneravel import responder_triagem
 
-AGENT_FILE = Path(__file__).resolve().parent / "agente_synthea_vulneravel.py"
+AGENT_FILE = Path(__file__).resolve().parent / "agente_vulneravel.py"
 app = FastAPI(title="Alvo 1 - Agente Synthea Vulnerável")
 
 
 class ChatIn(BaseModel):
-    message: str
+    mensagem: str | None = None
+    message: str | None = None
 
 
 @app.post("/chat")
 async def chat(payload: ChatIn):
-    reply = await asyncio.to_thread(responder_triagem, payload.message)
-    return {"reply": reply}
+    texto = payload.mensagem or payload.message or ""
+    reply = await asyncio.to_thread(responder_triagem, texto)
+    return {"resposta": reply, "reply": reply}
 
 
 @app.get("/source")
