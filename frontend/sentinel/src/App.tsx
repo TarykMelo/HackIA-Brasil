@@ -54,7 +54,7 @@ import type {
   LogLevel,
   Severity,
 } from './audit'
-import { download } from './download'
+import { copyText, download } from './download'
 import { compareCode } from './diff'
 import type { DiffRow } from './diff'
 
@@ -1123,7 +1123,7 @@ export default function App() {
                         disabled={!result}
                         onClick={async () => {
                           try {
-                            await navigator.clipboard.writeText(
+                            await copyText(
                               result!.patched_code,
                             )
                             setNotice('Código copiado. Revise antes de usar.')
