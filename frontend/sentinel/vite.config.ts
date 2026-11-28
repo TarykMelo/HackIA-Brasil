@@ -6,13 +6,11 @@ export default defineConfig(({ command, mode, isPreview }) => {
   const target = env.SENTINEL_BACKEND_URL || 'http://127.0.0.1:8000'
   return {
     plugins: [react()],
-    // Only the development server proxies requests. Production needs a backend
-    // URL with CORS or a reverse proxy; server.mjs stays a static file server.
+    // Only the read-only health check is proxied by the development server.
     ...(command === 'serve' && !isPreview && {
       server: {
         proxy: {
-          '/api': { target, changeOrigin: true },
-          '/target': { target, changeOrigin: true },
+          '^/health$': { target, changeOrigin: true },
         },
       },
     }),

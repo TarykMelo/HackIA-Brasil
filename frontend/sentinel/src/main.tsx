@@ -42,11 +42,6 @@ function Site() {
   const [entry, setEntry] = useState<AuditEntry>()
   const previousRoute = useRef<Route>(null)
 
-  const enterAudit = useCallback((next: AuditEntry) => {
-    setEntry(next)
-    navigateTo('/auditoria')
-  }, [])
-
   useEffect(() => {
     const navigate = () => {
       const next = currentRoute()
@@ -59,6 +54,11 @@ function Site() {
       window.removeEventListener('popstate', navigate)
       window.removeEventListener(routeChange, navigate)
     }
+  }, [])
+
+  const enterAudit = useCallback((next: AuditEntry) => {
+    setEntry(next)
+    navigateTo('/auditoria')
   }, [])
 
   useEffect(() => {
@@ -81,8 +81,8 @@ function Site() {
 
   useLayoutEffect(() => {
     document.title = route === 'audit'
-      ? 'Sentinel | Central de auditoria'
-      : 'Sentinel — Análise de segurança de aplicações'
+      ? 'AppSec Agent | Central de auditoria'
+      : 'AppSec Agent — Análise de segurança de aplicações'
     if (!ready) return
     if (previousRoute.current && previousRoute.current !== route) {
       document.querySelector<HTMLElement>(`#${route}-page main`)?.focus({
@@ -114,8 +114,8 @@ function Site() {
       )}
       {!ready && (
         failed === route
-          ? <p role="alert">Não foi possível carregar o Sentinel. Recarregue a página para tentar novamente.</p>
-          : <p role="status">Carregando Sentinel…</p>
+          ? <p role="alert">Não foi possível carregar o AppSec Agent. Recarregue a página para tentar novamente.</p>
+          : <p role="status">Carregando AppSec Agent…</p>
       )}
     </>
   )

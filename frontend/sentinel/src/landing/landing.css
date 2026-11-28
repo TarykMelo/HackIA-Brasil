@@ -184,7 +184,7 @@ h1 em, h2 em { color: var(--accent); font-style: normal; }
 .final-cta > p:not(.eyebrow) { margin: var(--space-3) auto var(--space-5); max-width: 43ch; color: var(--text-muted); }
 .final-cta__actions { display: grid; gap: var(--space-3); max-width: 40rem; margin: 0 auto var(--space-3); }
 .final-cta__option { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: .875rem; color: var(--text-muted); }
-.final-cta__option > .btn { margin-top: auto; }
+.final-cta__option > .btn { margin-top: auto; max-width: 100%; padding-inline: var(--space-3); }
 .final-cta__option .final-cta__error { color: var(--red); }
 
 /* Footer */

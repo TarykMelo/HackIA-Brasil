@@ -16,7 +16,6 @@ import {
 import { AuditActions } from './AuditActions'
 import type { AuditEntry } from './AuditActions'
 
-const logo = new URL('./assets/logo.svg', import.meta.url).href
 const telemetry = new URL('./assets/telemetria.svg', import.meta.url).href
 const exampleScore = 84
 
@@ -144,9 +143,9 @@ const outputs = [
 
 function Brand() {
   return (
-    <a className="brand" href="#inicio" aria-label="Sentinel — início">
-      <img className="brand__mark" src={logo} alt="" width={36} height={36} />
-      <span>Sentinel</span>
+    <a className="brand" href="#inicio" aria-label="AppSec Agent — início">
+      <img className="brand__mark" src="/icon.svg" alt="" width={36} height={36} />
+      <span>AppSec Agent</span>
     </a>
   )
 }
@@ -543,7 +542,11 @@ function Outputs() {
   )
 }
 
-export default function Landing({ onEnter }: { onEnter: (entry: AuditEntry) => void }) {
+export default function Landing({
+  onEnter,
+}: {
+  onEnter: (entry: AuditEntry) => void
+}) {
   return (
     <div id="inicio">
       <a className="skip-link" href="#conteudo">
@@ -563,11 +566,11 @@ export default function Landing({ onEnter }: { onEnter: (entry: AuditEntry) => v
         >
           <div className="container">
             <div className="final-cta">
-              <Eyebrow>Central de auditoria</Eyebrow>
+              <Eyebrow>Demonstração interativa</Eyebrow>
               <h2 id="cta-title">Teste agora</h2>
               <p>
-                Veja o Sentinel em ação ou faça uma pré-análise local do seu
-                próprio código.
+                Teste o AppSec Agent em um cenário fictício ou faça uma
+                pré-análise local do seu próprio código.
               </p>
               <AuditActions onEnter={onEnter} />
             </div>
@@ -578,7 +581,7 @@ export default function Landing({ onEnter }: { onEnter: (entry: AuditEntry) => v
         <div className="container site-footer__inner">
           <div>
             <Brand />
-            <p>© {new Date().getFullYear()} Sentinel</p>
+            <p>© {new Date().getFullYear()} AppSec Agent</p>
           </div>
           <nav className="site-footer__nav" aria-label="Links do rodapé">
             <a href="#como-funciona">Como funciona</a>

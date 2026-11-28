@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, UploadCloud } from 'lucide-react'
 import { RouteLink } from '../RouteLink'
-import { validateFile } from '../file-validation'
 
 export type AuditEntry = { kind: 'demo' } | { kind: 'file'; file: File }
 
-export function AuditActions({ onEnter }: { onEnter: (entry: AuditEntry) => void }) {
+export function AuditActions({
+  onEnter,
+}: {
+  onEnter: (entry: AuditEntry) => void
+}) {
   const input = useRef<HTMLInputElement>(null)
   const [pendingFile, setPendingFile] = useState<File>()
   const [error, setError] = useState('')
@@ -13,16 +16,18 @@ export function AuditActions({ onEnter }: { onEnter: (entry: AuditEntry) => void
   useEffect(() => {
     if (!pendingFile) return
     let current = true
-    validateFile(pendingFile).then(
-      () => {
-        if (current) onEnter({ kind: 'file', file: pendingFile })
-      },
-      (cause: Error) => {
-        if (!current) return
-        setPendingFile(undefined)
-        setError(cause.message)
-      },
-    )
+    import('../backend')
+      .then(({ validateFile }) => validateFile(pendingFile))
+      .then(
+        () => {
+          if (current) onEnter({ kind: 'file', file: pendingFile })
+        },
+        (cause: Error) => {
+          if (!current) return
+          setPendingFile(undefined)
+          setError(cause.message)
+        },
+      )
     return () => { current = false }
   }, [pendingFile, onEnter])
 
@@ -44,7 +49,10 @@ export function AuditActions({ onEnter }: { onEnter: (entry: AuditEntry) => void
           </button>
         </div>
         <div className="final-cta__option">
-          <p id="file-analysis-help">Pré-análise de um arquivo Python (.py) de até 1 MB. Seu código não é enviado nem executado.</p>
+          <p id="file-analysis-help">
+            Pré-análise de um arquivo Python (.py) de até 1 MB. Seu código não é
+            enviado nem executado.
+          </p>
           <button
             type="button"
             className="btn btn--outline btn--large"
@@ -75,7 +83,9 @@ export function AuditActions({ onEnter }: { onEnter: (entry: AuditEntry) => void
           {error && <p className="final-cta__error" role="alert">{error}</p>}
         </div>
       </div>
-      <RouteLink className="btn btn--quiet" href="/auditoria">Abrir dashboard</RouteLink>
+      <RouteLink className="btn btn--quiet" href="/auditoria">
+        Abrir dashboard
+      </RouteLink>
     </>
   )
 }

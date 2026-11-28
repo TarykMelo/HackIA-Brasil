@@ -1,4 +1,4 @@
-# Sentinel · AppSec Agent
+# AppSec Agent
 
 Dashboard React e TypeScript para a demonstração de um Autonomous AppSec Agent for AI. UI em português e paleta `#0B132B`, `#1C2541`, `#3A506B`, `#5BC0DE`.
 
@@ -6,8 +6,8 @@ Dashboard React e TypeScript para a demonstração de um Autonomous AppSec Agent
 
 Node.js 24 LTS e npm. Instale com `npm ci`; desenvolvimento com `npm run dev`.
 
-- `/`: landing page com exemplos para baixar e duas opções: **Iniciar demonstração** roda o cenário fictício no dashboard; **Analisar meu código** aceita um `.py` de até 1 MB e abre o dashboard com o arquivo pronto para pré-análise local.
-- `/auditoria`: dashboard existente. O link **Abrir dashboard** leva a essa rota sem iniciar ou trocar a análise.
+- `/`: landing com **Iniciar demonstração** (abre o dashboard e roda o cenário fictício) e **Analisar meu código** (valida um `.py` de até 1 MB e abre o dashboard sem iniciar a análise).
+- `/auditoria`: dashboard. Clique em **Pré-analisar arquivo** para analisar localmente o código selecionado, sem enviá-lo ou executá-lo.
 
 Alternar entre as páginas na mesma aba mantém a seleção de arquivo e a auditoria em andamento.
 
@@ -27,21 +27,25 @@ Clique em **Auditar Agente** para executar uma demo de aproximadamente 23 segund
 
 **Upload funciona também sem back-end.** O arquivo real passa por heurísticas de texto locais para execução dinâmica, comandos do sistema, acesso a dados e chamadas ao agente. Esses indícios podem ter falsos positivos e omissões; não são exploração confirmada. O diff mostra a fonte recebida e um modelo explícito de bloqueio por padrão que desativa o original como comentários — não preserva sua funcionalidade e não é um patch automático. Nada é executado ou enviado à rede. O score ilustrativo é `max(0, 100 - 40*críticas - 25*altas - 10*médias)`; o score posterior não aumenta e o gate fica pendente, pois não há prova dinâmica. Não encontrar padrões não significa que o arquivo é seguro.
 
-## Conectar o backend real
+## Verificar conexão com o back-end
 
-O dashboard desta branch inicia apenas a demonstração e a pré-análise local. A descrição do contrato abaixo é mantida como referência; a interface não inicia auditorias remotas.
+Em **Configurações → Verificar conexão**, o dashboard consulta apenas `GET /health` na URL configurada. Nesta branch, a auditoria do dashboard é local. A verificação não envia código, não executa auditoria e não valida o funcionamento do motor.
 
-Nas configurações, selecione **Back-end real** e informe a URL base do **auditor**, diferente da URL do **alvo**. Remotos exigem HTTPS; HTTP só é aceito em localhost, 127.0.0.1 e ::1. Credenciais, query string e fragmento são rejeitados. Um dashboard HTTPS não pode chamar um backend HTTP diretamente.
+Informe a URL base do **auditor**. Remotos exigem HTTPS; HTTP só é aceito em localhost, 127.0.0.1 e ::1. Credenciais, query string e fragmento são rejeitados. Um dashboard HTTPS não pode chamar um backend HTTP diretamente.
 
 ### Desenvolvimento sem CORS
 
-O servidor **Vite de desenvolvimento** encaminha /api e /target para http://127.0.0.1:8000. Use a própria origem do dashboard como URL do backend, por exemplo **http://localhost:5173**. Para mudar o destino:
+O servidor **Vite de desenvolvimento** encaminha apenas `/health` para http://127.0.0.1:8000. Use a própria origem do dashboard como URL do backend, por exemplo **http://localhost:5173**. Para mudar o destino:
 
 ```sh
 SENTINEL_BACKEND_URL=http://127.0.0.1:9000 npm run dev
 ```
 
 Essa variável configura apenas o proxy, não é segredo nem URL do alvo. O build/servidor estático de produção não cria rotas ou proxy de auditoria: use uma API HTTPS com CORS da origem do dashboard ou um reverse proxy externo. Não há backend ou mock server neste frontend.
+
+## Referência do contrato remoto (não habilitado nesta branch)
+
+As rotas abaixo documentam o contrato esperado pelo cliente compartilhado. O dashboard local desta branch não usa essas rotas de auditoria, upload ou reset.
 
 ### Tipos de auditoria
 
