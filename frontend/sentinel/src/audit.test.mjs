@@ -23,6 +23,12 @@ test('refuses credentials and invalid protocols in backend URLs', () => {
   for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'https://user:password@example.com', 'https://example.com?token=abc']) assert.throws(() => apiBase(url))
 })
 
+test('refuses plaintext remote uploads but supports loopback development', () => {
+  assert.throws(() => apiBase('http://api.example.com'), /HTTPS/)
+  assert.throws(() => apiBase('http://192.168.1.5:8000'), /HTTPS/)
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) assert.equal(apiBase(`http://${host}:8000`), `http://${host}:8000`)
+})
+
 test('sends target JSON to audit endpoint and accepts final JSON', async () => {
   let request
   globalThis.fetch = async (url, options) => { request = { url, ...options }; return Response.json(validResult) }
