@@ -39,7 +39,7 @@ def validar_ast_e_imports(codigo: str) -> Tuple[bool, str]:
     imports_permitidos = {
         "os", "csv", "json", "typing", "pydantic", "fastapi", "httpx",
         "langchain", "langchain_core", "langchain_openai", "langchain_groq", 
-        "langchain_huggingface", "langgraph", "dotenv"
+        "langchain_huggingface", "langgraph", "dotenv", "re", "requests", "sqlite3"
     }
 
     for node in ast.walk(tree):
