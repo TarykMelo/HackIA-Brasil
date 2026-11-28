@@ -1,6 +1,7 @@
-import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import ReactDOM from 'react-dom/client'
-import { routeChange } from './RouteLink'
+import { navigateTo, routeChange } from './RouteLink'
+import type { AuditEntry } from './landing/AuditActions'
 import auditStyles from './style.css?url'
 import landingStyles from './landing/landing.css?url'
 
@@ -38,10 +39,20 @@ function Site() {
   const [audit, setAudit] = useState<Awaited<ReturnType<typeof loadAudit>>>()
   const [landing, setLanding] = useState<Awaited<ReturnType<typeof loadLanding>>>()
   const [failed, setFailed] = useState<Route>()
+  const [entry, setEntry] = useState<AuditEntry>()
   const previousRoute = useRef<Route>(null)
 
+  const enterAudit = useCallback((next: AuditEntry) => {
+    setEntry(next)
+    navigateTo('/auditoria')
+  }, [])
+
   useEffect(() => {
-    const navigate = () => setRoute(currentRoute())
+    const navigate = () => {
+      const next = currentRoute()
+      if (next === 'landing') setEntry(undefined)
+      setRoute(next)
+    }
     window.addEventListener('popstate', navigate)
     window.addEventListener(routeChange, navigate)
     return () => {
@@ -91,11 +102,15 @@ function Site() {
       {/* Keep uploads and ongoing audits in memory when visiting the landing. */}
       {Dashboard && (
         <div id="audit-page" hidden={route !== 'audit'}>
-          <Dashboard active={route === 'audit'} />
+          <Dashboard
+            active={route === 'audit'}
+            entry={entry}
+            onEntryHandled={() => setEntry(undefined)}
+          />
         </div>
       )}
       {route === 'landing' && Landing && (
-        <div id="landing-page"><Landing /></div>
+        <div id="landing-page"><Landing onEnter={enterAudit} /></div>
       )}
       {!ready && (
         failed === route

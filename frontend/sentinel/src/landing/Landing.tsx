@@ -13,7 +13,8 @@ import {
   Search,
   Target,
 } from 'lucide-react'
-import { DemoDialog } from './DemoDialog'
+import { AuditActions } from './AuditActions'
+import type { AuditEntry } from './AuditActions'
 
 const logo = new URL('./assets/logo.svg', import.meta.url).href
 const telemetry = new URL('./assets/telemetria.svg', import.meta.url).href
@@ -542,7 +543,7 @@ function Outputs() {
   )
 }
 
-export default function Landing() {
+export default function Landing({ onEnter }: { onEnter: (entry: AuditEntry) => void }) {
   return (
     <div id="inicio">
       <a className="skip-link" href="#conteudo">
@@ -562,13 +563,13 @@ export default function Landing() {
         >
           <div className="container">
             <div className="final-cta">
-              <Eyebrow>Demonstração interativa</Eyebrow>
+              <Eyebrow>Central de auditoria</Eyebrow>
               <h2 id="cta-title">Teste agora</h2>
               <p>
-                Veja a execução de um cenário fictício. Não é preciso cadastrar
-                nem conectar sua aplicação.
+                Veja o Sentinel em ação ou faça uma pré-análise local do seu
+                próprio código.
               </p>
-              <DemoDialog score={exampleScore} findingCount={findings.length} />
+              <AuditActions onEnter={onEnter} />
             </div>
           </div>
         </section>

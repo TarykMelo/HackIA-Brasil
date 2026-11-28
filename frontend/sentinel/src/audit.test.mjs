@@ -1,6 +1,7 @@
 import { test, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { apiBase, parseResult, parseEvent, runRemote, runDemo, runFileDemo, validateFile, demoFindings, originalCode, patchedCode } from './audit.ts'
+import { apiBase, parseResult, parseEvent, runRemote, runDemo, runFileDemo, demoFindings, originalCode, patchedCode } from './audit.ts'
+import { validateFile } from './file-validation.ts'
 
 const validResult = { score_before: 20, score_after: 96, original_code: originalCode, patched_code: patchedCode, proof_blocked: true, findings: demoFindings }
 const originalFetch = globalThis.fetch

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
   Activity,
@@ -46,7 +46,6 @@ import {
   runDemo,
   runFileDemo,
   runRemote,
-  validateFile,
 } from './audit'
 import type {
   AuditEvent,
@@ -59,6 +58,8 @@ import { copyText, download } from './download'
 import { compareCode } from './diff'
 import type { DiffRow } from './diff'
 import { exportPdf } from './export'
+import { validateFile } from './file-validation'
+import type { AuditEntry } from './landing/AuditActions'
 import { readSession, saveSession } from './session'
 import type { Log } from './session'
 import { RouteLink } from './RouteLink'
@@ -167,7 +168,15 @@ function Code({
   )
 }
 
-export default function App({ active }: { active: boolean }) {
+export default function App({
+  active,
+  entry,
+  onEntryHandled,
+}: {
+  active: boolean
+  entry?: AuditEntry
+  onEntryHandled: () => void
+}) {
   const [saved] = useState(readSession)
   const [recoveryAvailable, setRecoveryAvailable] = useState(true)
   const [state, setState] = useState<State>(
@@ -268,6 +277,34 @@ export default function App({ active }: { active: boolean }) {
     return () => clearInterval(timer)
   }, [running])
 
+  const applyEntry = useEffectEvent((entry: AuditEntry) => {
+    onEntryHandled()
+    if (running) {
+      setNotice('Já existe uma auditoria em andamento. Aguarde ou cancele para trocar de alvo.')
+      return
+    }
+    setMode('demo')
+    setModal(null)
+    if (entry.kind === 'file') {
+      uploadId.current++
+      applyFileSelection(entry.file)
+      setNotice('Arquivo pronto para pré-análise local.')
+    } else {
+      setFile(null)
+      setTargetName('/target/chat')
+      setUploadError('')
+      setNotice('')
+      void audit({ local: true, source: null, target: '/target/chat' })
+    }
+  })
+
+  useEffect(() => {
+    if (!active || !entry) return
+    // Wait past the Strict Mode mount cleanup before starting a demo.
+    const timer = window.setTimeout(() => applyEntry(entry), 0)
+    return () => window.clearTimeout(timer)
+  }, [active, entry])
+
   function reset() {
     runId.current++
     uploadId.current++
@@ -300,15 +337,18 @@ export default function App({ active }: { active: boolean }) {
     try {
       await validateFile(value)
       if (uploadId.current !== id) return
-      clearResults()
-      setFile(value)
-      setTargetName(value.name)
-      setUploadError('')
-      setTargetOpen(false)
-      setError('')
+      applyFileSelection(value)
     } catch (e) {
       if (uploadId.current === id) rejectUpload((e as Error).message)
     }
+  }
+  function applyFileSelection(value: File) {
+    clearResults()
+    setFile(value)
+    setTargetName(value.name)
+    setUploadError('')
+    setTargetOpen(false)
+    setError('')
   }
   function rejectUpload(message: string) {
     uploadId.current++
@@ -333,9 +373,9 @@ export default function App({ active }: { active: boolean }) {
     setFollow(true)
   }
 
-  async function audit() {
+  async function audit({ local = demo, source = file, target = targetName } = {}) {
     if (running) return
-    if (targetName !== '/target/chat' && !file) {
+    if (target !== '/target/chat' && !source) {
       setUploadError(
         'Reenvie o arquivo para iniciar uma nova auditoria. O resultado anterior foi preservado.',
       )
@@ -343,7 +383,7 @@ export default function App({ active }: { active: boolean }) {
       return
     }
     uploadId.current++
-    if (!demo) {
+    if (!local) {
       try {
         apiBase(backend)
       } catch (e) {
@@ -391,9 +431,9 @@ export default function App({ active }: { active: boolean }) {
       }
     }
     try {
-      if (demo && file) await runFileDemo(file, abort.signal, emit)
-      else if (demo) await runDemo(abort.signal, emit)
-      else await runRemote(backend, file, abort.signal, emit)
+      if (local && source) await runFileDemo(source, abort.signal, emit)
+      else if (local) await runDemo(abort.signal, emit)
+      else await runRemote(backend, source, abort.signal, emit)
     } catch (e) {
       if (id !== runId.current) return
       setState('error')
@@ -627,9 +667,11 @@ export default function App({ active }: { active: boolean }) {
                 )}
                 {running
                   ? 'Auditando...'
-                  : done
-                    ? 'Auditar novamente'
-                    : 'Auditar Agente'}
+                  : filePreview
+                    ? 'Pré-analisar arquivo'
+                    : done
+                      ? 'Auditar novamente'
+                      : 'Auditar Agente'}
               </button>
               <button className="button subtle" onClick={reset}>
                 <RotateCcw size={15} />
@@ -1263,12 +1305,16 @@ export default function App({ active }: { active: boolean }) {
                       <h3>
                         {running
                           ? 'Procurando vulnerabilidades...'
-                          : 'Nenhuma análise por aqui. Ainda.'}
+                          : done
+                            ? 'Nenhum achado nesta análise.'
+                            : 'Nenhuma análise por aqui. Ainda.'}
                       </h3>
                       <p>
                         {running
                           ? 'As evidências aparecerão durante a execução.'
-                          : 'Inicie uma auditoria para descobrir os riscos do agente.'}
+                          : done
+                            ? 'A ausência de achados não garante que o código é seguro.'
+                            : 'Inicie uma auditoria para descobrir os riscos do agente.'}
                       </p>
                     </div>
                   ) : findings.filter(

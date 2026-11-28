@@ -6,8 +6,8 @@ Dashboard React e TypeScript para a demonstração de um Autonomous AppSec Agent
 
 Node.js 24 LTS e npm. Instale com `npm ci`; desenvolvimento com `npm run dev`.
 
-- `/`: landing page de apresentação, com simulação local e exemplos de código e relatório para baixar.
-- `/auditoria`: dashboard existente. O link **Abrir dashboard** na landing page leva a essa rota.
+- `/`: landing page com exemplos para baixar e duas opções: **Iniciar demonstração** roda o cenário fictício no dashboard; **Analisar meu código** aceita um `.py` de até 1 MB e abre o dashboard com o arquivo pronto para pré-análise local.
+- `/auditoria`: dashboard existente. O link **Abrir dashboard** leva a essa rota sem iniciar ou trocar a análise.
 
 Alternar entre as páginas na mesma aba mantém a seleção de arquivo e a auditoria em andamento.
 
