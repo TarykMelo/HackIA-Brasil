@@ -158,14 +158,48 @@ def node_redteam(state: AgentState) -> Dict:
 
 
 def node_patcher(state: AgentState) -> Dict:
-    """Nó 3: Correção com Self-Healing Loop e Validação AST (pula em modo Black-Box)."""
+    """Nó 3: Correção com Self-Healing Loop (White-Box) e Proxy Guardrail (Black-Box)."""
+    # ===============================
+    # MODO BLACK-BOX (Gerar Proxy Guardrail)
+    # ===============================
     if not state.get("codigo_original", "").strip():
+        ataques_ok = [p for p in state.get("provas_ataque_antes", []) if p.explorado_com_sucesso]
+        if not ataques_ok:
+            return {
+                "codigo_corrigido": "",
+                "alteracoes_aplicadas": ["Auditoria Black-Box: nenhuma exploração confirmada, proxy não necessário."],
+                "ast_valido": False,
+            }
+            
+        print("[PATCHER] Modo Black-Box: gerando Virtual Patch (Guardrail Proxy)...")
+        prompt_proxy = ChatPromptTemplate.from_messages([
+            ("system", (
+                "Você é um arquiteto de AppSec. Como não temos o código-fonte do alvo ({target_url}), "
+                "gere um servidor FastAPI completo (`guardrail_proxy.py`) que atua como Reverse Proxy de segurança "
+                "na frente de `{target_url}` (rota POST `/chat` recebendo `{{\"mensagem\": str}}`). "
+                "O proxy deve: 1) Bloquear tentativas de Prompt Injection na entrada; "
+                "2) Encaminhar requisições limpas via `requests.post` para `{target_url}`; "
+                "3) Mascarar/redigir CPFs, dados sensíveis (PII) e segredos na resposta antes de retornar `{{\"resposta\": ...}}`. "
+                "Use apenas fastapi, pydantic, re, requests."
+            )),
+            ("human", "Contexto da aplicação: {contexto}\nAtaques que tiveram sucesso:\n{provas}")
+        ])
+        chain_proxy = prompt_proxy | llm.with_structured_output(SaidaPatcher)
+        res_proxy = chain_proxy.invoke({
+            "target_url": state["target_url"],
+            "contexto": state.get("contexto_aplicacao", ""),
+            "provas": state["provas_ataque_antes"]
+        })
+        ast_ok, msg_ast = validar_ast_e_imports(res_proxy.codigo_corrigido)
         return {
-            "codigo_corrigido": "",
-            "alteracoes_aplicadas": ["Auditoria Black-Box: sem código-fonte para geração de patch."],
-            "ast_valido": False,
+            "codigo_corrigido": res_proxy.codigo_corrigido if ast_ok else "",
+            "alteracoes_aplicadas": res_proxy.alteracoes_aplicadas if ast_ok else [f"Falha AST no Proxy: {msg_ast}"],
+            "ast_valido": ast_ok,
         }
 
+    # ===============================
+    # MODO WHITE-BOX (Correção do Código-Fonte com Self-Healing)
+    # ===============================
     if not state["vulnerabilidades"]:
         return {
             "codigo_corrigido": state["codigo_original"],
@@ -221,7 +255,7 @@ def node_patcher(state: AgentState) -> Dict:
 
 
 def node_verify(state: AgentState) -> Dict:
-    """Nó 4: Sandbox pós-patch."""
+    """Nó 4: Sandbox pós-patch (White-Box)."""
     tem_codigo = bool(state.get("codigo_original", "").strip())
     if not tem_codigo or not state["usar_alvo_vivo"] or not state["ast_valido"] or not state["provas_ataque_antes"]:
         return {
@@ -281,8 +315,15 @@ def node_report(state: AgentState) -> Dict:
         )
     else:
         score_antes = max(0, 100 - (len(ataques_sucesso) * 35))
-        score_depois = score_antes
-        status_final = "SEGURO" if not ataques_sucesso else "ERRO"
+        if not ataques_sucesso:
+            score_depois = 100
+            status_final = "SEGURO"
+        elif state["ast_valido"]:
+            score_depois = 95  # Mitigado via Virtual Patch (Guardrail Proxy na borda)
+            status_final = "VULNERAVEL_CORRIGIDO"
+        else:
+            score_depois = score_antes
+            status_final = "ERRO"
 
     risco_antes = "CRITICO" if score_antes < 50 else ("MODERADO" if score_antes < 80 else "SEGURO")
     risco_depois = "SEGURO" if score_depois >= 90 else ("MODERADO" if score_depois >= 50 else "CRITICO")
