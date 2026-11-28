@@ -128,7 +128,9 @@ function Code({
           className={`code-line ${row.kind === 'context' ? '' : row.kind}`}
           key={i}
         >
-          <span className="line-number">{row[kind] ?? ' '}</span>
+          <span className="line-number">
+            {row[kind] ?? row.before ?? row.after ?? ' '}
+          </span>
           <span className="line-sign">
             {row.kind !== 'context' ? (row.kind === 'before' ? '−' : '+') : ' '}
           </span>
@@ -286,6 +288,7 @@ export default function App() {
     setPdfBusy(false)
     setPyBusy(false)
     setNotice('Demo restaurada. Pronto para uma nova auditoria.')
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
   }
   async function selectFile(value?: File) {
     if (!value || running) return

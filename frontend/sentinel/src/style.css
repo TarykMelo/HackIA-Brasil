@@ -1031,7 +1031,7 @@ h1 > span {
   margin-bottom: 3px;
 }
 .finding p {
-  font-size: 12px;
+  font-size: 14px;
   color: var(--text-muted);
   line-height: 1.6;
 }
@@ -1478,6 +1478,47 @@ h1 > span {
   }
   to {
     box-shadow: inset 0 0 0 2px transparent;
+  }
+}
+@media (min-width: 1101px) and (max-width: 1699px) {
+  /* Keep all three demo findings readable above the fold on projectors. */
+  .stepper {
+    padding-block: 7px;
+  }
+  .step {
+    min-height: 34px;
+  }
+  .target-summary {
+    min-height: 84px;
+  }
+  .terminal-panel {
+    height: 360px;
+  }
+  .findings-panel {
+    height: auto;
+    min-height: 360px;
+  }
+  .finding-main {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .finding-main > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title labels' 'description description';
+    gap: 4px 10px;
+  }
+  .finding-heading {
+    grid-area: labels;
+    margin: 0;
+  }
+  .finding h3 {
+    grid-area: title;
+    margin: 0;
+  }
+  .finding p {
+    grid-area: description;
+    line-height: 1.45;
   }
 }
 @media (min-width: 1700px) {
