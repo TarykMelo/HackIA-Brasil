@@ -166,6 +166,7 @@ function Code({
 
 export default function App() {
   const [saved] = useState(readSession)
+  const [recoveryAvailable, setRecoveryAvailable] = useState(true)
   const [state, setState] = useState<State>(
     saved?.state === 'running' ? 'error' : (saved?.state ?? 'ready'),
   )
@@ -225,7 +226,7 @@ export default function App() {
   )
 
   useEffect(() => {
-    saveSession({
+    const persisted = saveSession({
       state,
       step,
       findings,
@@ -236,6 +237,7 @@ export default function App() {
       targetName,
       elapsed,
     })
+    setRecoveryAvailable(persisted)
   }, [state, step, findings, result, logs, mode, backend, targetName, elapsed])
 
   useEffect(() => () => controller.current?.abort(), [])
@@ -653,6 +655,17 @@ export default function App() {
               <ArrowRight size={14} />
             </button>
           </div>
+          {!recoveryAvailable && (
+            <div className="error-banner" role="alert">
+              <TriangleAlert size={17} />
+              <span>
+                Não foi possível salvar a recuperação nesta aba (limite ou
+                bloqueio de armazenamento). Exporte o resultado antes de
+                recarregar ou sair; a cópia anterior foi descartada para evitar
+                resultados desatualizados.
+              </span>
+            </div>
+          )}
           {error && (
             <div className="error-banner" role="alert">
               <TriangleAlert size={17} />

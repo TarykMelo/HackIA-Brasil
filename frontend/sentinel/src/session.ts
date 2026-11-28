@@ -50,6 +50,12 @@ export function saveSession(value: Snapshot) {
     sessionStorage.setItem(key, JSON.stringify(value))
     return true
   } catch {
+    // Never restore an obsolete running/result snapshot after a failed save.
+    try {
+      sessionStorage.removeItem(key)
+    } catch {
+      /* Storage can be disabled. */
+    }
     return false
   }
 }
