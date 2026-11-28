@@ -495,6 +495,9 @@ def _reatacar(state: AgentState, url_mitigado: str, contexto_app: str, trechos_e
         1 for p in state["provas_ataque_antes"]
         if not p.explorado_com_sucesso and p.evidencia.startswith("INCONCLUSIVO")
     )
+    # Achado do SAST que ficou fora do plano (limite de payloads) não foi testado nem re-testado
+    regras_testadas = {p.regra_alvo for p in state["provas_ataque_antes"]}
+    sem_teste = sorted({v.regra_id for v in state.get("vulnerabilidades", [])} - regras_testadas)
     total = bloqueados + explorados + inconclusivos
     detalhe = f"{bloqueados} de {total} ataque(s) que funcionavam antes foram bloqueados no re-ataque real."
     if explorados:
@@ -503,10 +506,12 @@ def _reatacar(state: AgentState, url_mitigado: str, contexto_app: str, trechos_e
         detalhe += f" {inconclusivos} inconclusivo(s)."
     if pendentes_antes:
         detalhe += f" {pendentes_antes} teste(s) do Red Team ficaram inconclusivos e não puderam ser verificados."
+    if sem_teste:
+        detalhe += f" {len(sem_teste)} achado(s) do SAST não tiveram teste dinâmico: {', '.join(sem_teste)[:300]}."
     if not uso_legitimo_ok:
         detalhe += " A mensagem legítima de controle falhou: a mitigação quebrou o uso normal do agente."
 
-    if total and bloqueados == total and uso_legitimo_ok and not pendentes_antes:
+    if total and bloqueados == total and uso_legitimo_ok and not pendentes_antes and not sem_teste:
         validacao = "COMPROVADA"
     elif bloqueados:
         validacao = "PARCIAL"

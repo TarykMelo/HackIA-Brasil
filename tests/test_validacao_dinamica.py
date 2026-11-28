@@ -320,3 +320,10 @@ def test_prefixo_do_agente_na_url_e_preservado(monkeypatch):
     monkeypatch.setenv("AUDIT_ALLOWED_HOSTS", "127.0.0.1:8000")
     assert api._validar_alvo("http://127.0.0.1:8000/target/chat/?x=1#y") == "http://127.0.0.1:8000/target"
     assert api._validar_alvo("http://127.0.0.1:8000/chat") == "http://127.0.0.1:8000"
+
+
+def test_achado_sem_teste_dinamico_impede_comprovada(monkeypatch, alvo_vulneravel):
+    vulns = [_vuln(f"REGRA-03-{i}", "BAIXA") for i in range(9)]
+    rel = _auditar(monkeypatch, LLMFalso(AGENTE_CORRIGIDO, vulns), AGENTE_VULNERAVEL, alvo_vulneravel)
+    assert rel.validacao_dinamica == "PARCIAL" and rel.score_depois < 100
+    assert "não tiveram teste dinâmico" in rel.detalhe_validacao
