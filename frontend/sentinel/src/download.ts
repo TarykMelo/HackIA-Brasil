@@ -1,6 +1,11 @@
 export async function copyText(value: string) {
   if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(value); return } catch { /* Try the local fallback. */ }
+    try {
+      await navigator.clipboard.writeText(value)
+      return
+    } catch {
+      /* Try the local fallback. */
+    }
   }
   const previous = document.activeElement as HTMLElement | null
   const field = document.createElement('textarea')

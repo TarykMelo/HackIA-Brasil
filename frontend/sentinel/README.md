@@ -16,9 +16,11 @@ O servidor de produção serve `dist` em `0.0.0.0:3000`. A variável `PORT` alte
 
 ## O que funciona sem o back-end
 
-Clique em **Auditar Agente** para executar uma demo de aproximadamente 10 segundos: stepper de quatro etapas, logs incrementais, três vulnerabilidades sintéticas, score 20 → 96, comparação de código e gate ilustrativo. Os downloads geram um arquivo Python de referência e um PDF executivo real. Resetar cancela a execução e limpa o estado local. O layout se adapta a celular e desktop; inclui seleção/drag-and-drop de `.py`, filtros de severidade, expansão de evidências, terminal ampliável, cópia e diff unificado.
+Clique em **Auditar Agente** para executar uma demo de aproximadamente 23 segundos: stepper de quatro etapas, logs incrementais, três vulnerabilidades sintéticas, score 20 → 96, comparação de código e gate ilustrativo. Os downloads geram um arquivo Python de referência e um PDF executivo real. Resetar cancela a execução e limpa o estado local. O layout se adapta a celular e desktop; inclui seleção/drag-and-drop de `.py`, filtros de severidade, expansão de evidências, terminal ampliável, cópia e diff unificado.
 
-**Os resultados da demo são simulados.** Não são executados ataques HTTP, AST ou análise de código enviado. Nenhum dado de paciente é real. Ao enviar um arquivo no modo demo, o alvo do cenário continua sendo o agente clínico de referência e o download é identificado como exemplo. O código de exemplo adota negação de acesso público para ilustrar a mitigação; não é um patch de produção ou proteção completa contra prompt injection.
+**O cenário clínico é simulado.** Seus scores 20 → 96 são valores fixos do roteiro, não medições de segurança. Um único cenário sintético de exposição e bloqueio ilustra três categorias de risco. Nenhum paciente é real e não são executados ataques HTTP ou validação AST. A referência Python preserva a consulta ao próprio prontuário e o encaminhamento ao agente, mas exige contexto confiável criado pela autenticação do servidor e adaptação da fábrica do executor. O teste local verifica acesso autorizado, negação anônima e isolamento entre pacientes; não comprova segurança do alvo remoto.
+
+**Upload funciona também sem back-end.** O arquivo real passa por heurísticas de texto locais para execução dinâmica, comandos do sistema, acesso a dados e chamadas ao agente. Esses indícios podem ter falsos positivos e omissões; não são exploração confirmada. O diff mostra a fonte recebida e um modelo explícito de bloqueio por padrão que desativa o original como comentários — não preserva sua funcionalidade e não é um patch automático. Nada é executado ou enviado à rede. O score ilustrativo é `max(0, 100 - 40*críticas - 25*altas - 10*médias)`; o score posterior não aumenta e o gate fica pendente, pois não há prova dinâmica. Não encontrar padrões não significa que o arquivo é seguro.
 
 ## Conectar o motor LangGraph
 
@@ -31,7 +33,7 @@ O servidor deve permitir CORS da origem do dashboard, incluindo preflight de `Co
 - Resposta: `application/json` com o resultado final abaixo ou `text/event-stream` com eventos JSON em `data: ...\n\n`.
 - HTTP não-2xx, payload inválido e fluxo sem resultado final encerram a auditoria com erro. **Não há fallback silencioso para demo.** A execução pode ser cancelada; o tempo limite é de três minutos.
 - As notas 0–100 e a prova de bloqueio vêm do servidor. O gate visual é aprovado quando `proof_blocked` é verdadeiro e `score_after >= 80`. O front-end não aplica proteção de branch, gates de CI, alterações no alvo ou reset remoto.
-- Configuração e arquivos só ficam na memória da página; não são persistidos. Um arquivo só é enviado quando o usuário inicia a auditoria em modo real. Não coloque credenciais na URL.
+- Resultados, fonte, logs e configuração ficam em `sessionStorage`, apenas nesta aba, para recuperação após recarregar. **Resetar Demo** apaga a cópia local; o objeto File precisa ser selecionado novamente para uma nova execução. Uma execução em andamento não é retomada silenciosamente: a interface informa a interrupção e preserva as evidências parciais. Falhas/quota do armazenamento são tratadas sem derrubar a interface. Um arquivo só é enviado à rede quando o usuário inicia a auditoria em modo real. Não coloque credenciais na URL. Use HTTPS para servidores remotos; HTTP só é aceito em loopback durante desenvolvimento.
 
 ### Resultado JSON final
 
@@ -79,4 +81,4 @@ data: {"type":"complete","result":{"score_before":20,"score_after":96,"original_
 
 ## Verificações
 
-`npm test` usa o runner nativo do Node para verificar validação do contrato, upload, JSON/multipart, streaming SSE fragmentado, erros HTTP/fluxo incompleto e cancelamento. `npm run build` executa TypeScript e gera o bundle de produção. PDF é carregado sob demanda. O manifesto suporta instalação na tela inicial; não há service worker ou promessa de funcionamento offline.
+`npm test` usa o runner nativo do Node para verificar validação do contrato, upload, JSON/multipart, streaming SSE fragmentado, erros HTTP/fluxo incompleto e cancelamento. `npm run build` executa TypeScript e gera o bundle de produção. A biblioteca PDF é incluída no carregamento inicial, evitando dependência de um chunk tardio após uma perda de conexão. O HTML mostra uma tela de carregamento antes do React; o servidor comprime HTML, CSS e JavaScript. A demo e os downloads podem continuar após a página já ter carregado, mas o manifesto não inclui service worker nem garante abertura offline. O comparador calcula alterações reais e limita a prévia a 500 linhas por arquivo; os downloads continuam completos. O Python exportado pode ser bloqueado pelo navegador: a interface confirma somente a solicitação de download, não sua conclusão; copiar o código é uma alternativa.

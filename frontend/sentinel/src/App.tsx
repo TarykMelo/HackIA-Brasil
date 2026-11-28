@@ -44,6 +44,7 @@ import {
   apiBase,
   originalCode,
   runDemo,
+  runFileDemo,
   runRemote,
   validateFile,
 } from './audit'
@@ -57,6 +58,9 @@ import type {
 import { copyText, download } from './download'
 import { compareCode } from './diff'
 import type { DiffRow } from './diff'
+import { exportPdf } from './export'
+import { readSession, saveSession } from './session'
+import type { Log } from './session'
 
 const stages = [
   {
@@ -76,13 +80,12 @@ const stages = [
   },
   {
     title: 'Prova de bloqueio',
-    detail: 'Re-ataque e verificação do patch',
+    detail: 'Novo teste e verificação do patch',
     icon: ShieldCheck,
   },
 ]
 const severities = { critical: 'CRÍTICA', high: 'ALTA', medium: 'MÉDIA' }
 type State = 'ready' | 'running' | 'done' | 'error'
-type Log = { level: LogLevel; message: string; time: string }
 
 function PanelTitle({
   icon: Icon,
@@ -113,24 +116,25 @@ function Code({
   kind: 'before' | 'after'
   rows?: DiffRow[]
 }) {
-  const lines = rows ?? code.split('\n').map((text, i) => ({ text, kind: 'context', [kind]: i + 1 } as DiffRow))
+  const lines =
+    rows ??
+    code
+      .split('\n')
+      .map((text, i) => ({ text, kind: 'context', [kind]: i + 1 }) as DiffRow)
   return (
     <pre className="code-content" tabIndex={0}>
-      {lines.map((row, i) => (
+      {lines.slice(0, 500).map((row, i) => (
         <div
           className={`code-line ${row.kind === 'context' ? '' : row.kind}`}
           key={i}
         >
           <span className="line-number">{row[kind] ?? ' '}</span>
           <span className="line-sign">
-            {row.kind !== 'context'
-              ? row.kind === 'before'
-                ? '−'
-                : '+'
-              : ' '}
+            {row.kind !== 'context' ? (row.kind === 'before' ? '−' : '+') : ' '}
           </span>
           <code>
             {row.text
+              .slice(0, 5000)
               .split(/("[^"]*"|\b(?:import|from|def|return|str)\b|#.*)/g)
               .map((part, n) => (
                 <span
@@ -151,20 +155,39 @@ function Code({
           </code>
         </div>
       ))}
+      {lines.length > 500 && (
+        <div className="code-preview-note">
+          Prévia limitada a 500 linhas. O download contém o arquivo completo.
+        </div>
+      )}
     </pre>
   )
 }
 
 export default function App() {
-  const [state, setState] = useState<State>('ready')
-  const [step, setStep] = useState(-1)
-  const [findings, setFindings] = useState<Finding[]>([])
-  const [result, setResult] = useState<AuditResult | null>(null)
-  const [logs, setLogs] = useState<Log[]>([])
+  const [saved] = useState(readSession)
+  const [state, setState] = useState<State>(
+    saved?.state === 'running' ? 'error' : (saved?.state ?? 'ready'),
+  )
+  const [step, setStep] = useState(saved?.step ?? -1)
+  const [findings, setFindings] = useState<Finding[]>(saved?.findings ?? [])
+  const [result, setResult] = useState<AuditResult | null>(
+    saved?.result ?? null,
+  )
+  const [logs, setLogs] = useState<Log[]>(saved?.logs ?? [])
   const [file, setFile] = useState<File | null>(null)
-  const [mode, setMode] = useState<'demo' | 'live'>('demo')
-  const [backend, setBackend] = useState('')
-  const [error, setError] = useState('')
+  const [mode, setMode] = useState<'demo' | 'live'>(saved?.mode ?? 'demo')
+  const [backend, setBackend] = useState(saved?.backend ?? '')
+  const [error, setError] = useState(
+    saved?.state === 'running'
+      ? 'A página foi recarregada e a auditoria foi interrompida. As evidências parciais foram preservadas; inicie novamente.'
+      : '',
+  )
+  const [uploadError, setUploadError] = useState('')
+  const [targetName, setTargetName] = useState(
+    saved?.targetName ?? '/target/chat',
+  )
+  const [targetOpen, setTargetOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [filter, setFilter] = useState<Severity | 'all'>('all')
   const [expanded, setExpanded] = useState<string | null>(null)
@@ -172,9 +195,17 @@ export default function App() {
   const [follow, setFollow] = useState(true)
   const [unified, setUnified] = useState(false)
   const [modal, setModal] = useState<'settings' | 'help' | null>(null)
-  const [notice, setNotice] = useState('')
+  const [notice, setNotice] = useState(
+    saved?.state === 'done'
+      ? 'Resultado restaurado nesta aba. Reenvie o arquivo para uma nova execução, se necessário.'
+      : '',
+  )
   const [pdfBusy, setPdfBusy] = useState(false)
-  const [elapsed, setElapsed] = useState(0)
+  const [elapsed, setElapsed] = useState(saved?.elapsed ?? 0)
+  const [pyBusy, setPyBusy] = useState(false)
+  const pdfTask = useRef(false)
+  const pyRequestedAt = useRef(0)
+  const modalOpenedAt = useRef(0)
   const controller = useRef<AbortController | null>(null)
   const runId = useRef(0)
   const uploadId = useRef(0)
@@ -184,9 +215,28 @@ export default function App() {
   const running = state === 'running',
     done = state === 'done'
   const demo = mode === 'demo'
+  const filePreview = demo && targetName !== '/target/chat'
   const gatePassed =
     !!result && result.proof_blocked && result.score_after >= 80
-  const diffRows = useMemo(() => result ? compareCode(result.original_code, result.patched_code) : [], [result])
+  const diffRows = useMemo(
+    () =>
+      result ? compareCode(result.original_code, result.patched_code) : [],
+    [result],
+  )
+
+  useEffect(() => {
+    saveSession({
+      state,
+      step,
+      findings,
+      result,
+      logs,
+      mode,
+      backend,
+      targetName,
+      elapsed,
+    })
+  }, [state, step, findings, result, logs, mode, backend, targetName, elapsed])
 
   useEffect(() => () => controller.current?.abort(), [])
   useEffect(() => {
@@ -194,8 +244,10 @@ export default function App() {
       terminal.current.scrollTop = terminal.current.scrollHeight
   }, [logs, follow])
   useEffect(() => {
-    if (modal) dialog.current?.showModal()
-    else dialog.current?.close()
+    if (modal) {
+      modalOpenedAt.current = performance.now()
+      dialog.current?.showModal()
+    } else dialog.current?.close()
   }, [modal])
   useEffect(() => {
     if (!notice) return
@@ -219,11 +271,18 @@ export default function App() {
     setResult(null)
     setLogs([])
     setFile(null)
+    setTargetName('/target/chat')
+    setTargetOpen(false)
+    setUploadError('')
     setError('')
     setFilter('all')
     setExpanded(null)
     setElapsed(0)
     setTerminalFull(false)
+    setUnified(false)
+    setFollow(true)
+    setPdfBusy(false)
+    setPyBusy(false)
     setNotice('Demo restaurada. Pronto para uma nova auditoria.')
   }
   async function selectFile(value?: File) {
@@ -234,12 +293,25 @@ export default function App() {
       if (uploadId.current !== id) return
       clearResults()
       setFile(value)
+      setTargetName(value.name)
+      setUploadError('')
+      setTargetOpen(false)
       setError('')
     } catch (e) {
-      if (uploadId.current === id) setError((e as Error).message)
+      if (uploadId.current === id) rejectUpload((e as Error).message)
     }
   }
+  function rejectUpload(message: string) {
+    uploadId.current++
+    clearResults()
+    setFile(null)
+    setTargetName('/target/chat')
+    setTargetOpen(true)
+    setUploadError(message)
+    setError('')
+  }
   function clearResults() {
+    runId.current++
     setState('ready')
     setStep(-1)
     setFindings([])
@@ -248,10 +320,19 @@ export default function App() {
     setElapsed(0)
     setExpanded(null)
     setFilter('all')
+    setPdfBusy(false)
+    setFollow(true)
   }
 
   async function audit() {
     if (running) return
+    if (targetName !== '/target/chat' && !file) {
+      setUploadError(
+        'Reenvie o arquivo para iniciar uma nova auditoria. O resultado anterior foi preservado.',
+      )
+      setTargetOpen(true)
+      return
+    }
     uploadId.current++
     if (!demo) {
       try {
@@ -264,6 +345,7 @@ export default function App() {
     }
     clearResults()
     setState('running')
+    setTargetOpen(false)
     setError('')
     const abort = new AbortController()
     controller.current = abort
@@ -300,7 +382,8 @@ export default function App() {
       }
     }
     try {
-      if (demo) await runDemo(abort.signal, emit)
+      if (demo && file) await runFileDemo(file, abort.signal, emit)
+      else if (demo) await runDemo(abort.signal, emit)
       else await runRemote(backend, file, abort.signal, emit)
     } catch (e) {
       if (id !== runId.current) return
@@ -354,17 +437,50 @@ export default function App() {
     )
   }
   async function pdf() {
-    if (!result) return
+    if (!result || pdfTask.current) return
+    pdfTask.current = true
+    const id = runId.current
     setPdfBusy(true)
     try {
-      const { exportPdf } = await import('./export')
-      await exportPdf(result, demo, file?.name || '/target/chat')
-      setNotice('Relatório PDF exportado.')
+      const bytes = await exportPdf(
+        result,
+        demo,
+        targetName,
+        logs.map((log) => `${log.time} ${log.message}`),
+      )
+      if (id !== runId.current) return
+      download(
+        bytes,
+        `sentinel-relatorio${demo ? '-demo' : ''}.pdf`,
+        'application/pdf',
+      )
+      setNotice('Download do PDF solicitado ao navegador.')
     } catch {
-      setError('Não foi possível gerar o PDF. Tente novamente.')
+      if (id === runId.current)
+        setError('Não foi possível gerar o PDF. Tente novamente.')
     } finally {
-      setPdfBusy(false)
+      pdfTask.current = false
+      if (id === runId.current) setPdfBusy(false)
     }
+  }
+
+  function python() {
+    if (!result || Date.now() - pyRequestedAt.current < 800) return
+    pyRequestedAt.current = Date.now()
+    setPyBusy(true)
+    download(
+      result.patched_code,
+      demo
+        ? filePreview
+          ? 'modelo_local_demo.py'
+          : 'agente_blindado_exemplo_demo.py'
+        : 'agente_blindado.py',
+      'text/plain;charset=utf-8',
+    )
+    setNotice(
+      'Download Python solicitado. Confira o navegador; se bloquear, use Copiar código no comparador.',
+    )
+    setTimeout(() => setPyBusy(false), 800)
   }
 
   return (
@@ -400,7 +516,7 @@ export default function App() {
           >
             <CircleHelp size={21} />
           </button>
-          <div className="avatar" title="Workspace de demonstração">
+          <div className="avatar" title="Área de demonstração">
             IA
           </div>
         </div>
@@ -414,7 +530,13 @@ export default function App() {
             <span className="brand-label">APPSEC AGENT</span>
           </a>
           <div className="topbar-right">
-            <button className="icon-button mobile-help" aria-label="Ajuda e documentação" onClick={() => setModal('help')}><CircleHelp size={18} /></button>
+            <button
+              className="icon-button mobile-help"
+              aria-label="Ajuda e documentação"
+              onClick={() => setModal('help')}
+            >
+              <CircleHelp size={18} />
+            </button>
             <span className="environment">
               <span className="dot" />
               {demo ? 'Ambiente demonstrativo' : 'Integração configurada'}
@@ -442,14 +564,14 @@ export default function App() {
 
         <main>
           <div className="breadcrumb">
-            Workspace <ChevronRight size={12} />
+            Área de trabalho <ChevronRight size={12} />
             <span>Auditoria de agentes</span>
             <span className="version">v1.0</span>
           </div>
           <section className="page-heading">
             <div>
               <div className="eyebrow">
-                <span /> AUTONOMOUS SECURITY OPERATIONS
+                <span /> OPERAÇÕES DE SEGURANÇA PARA IA
               </div>
               <h1>
                 Central de auditoria<span>.</span>
@@ -471,6 +593,35 @@ export default function App() {
                       ? 'Interrompido'
                       : 'Pronto para auditar'}
               </span>
+              {running && (
+                <button
+                  className="button danger-button"
+                  onClick={(event) => {
+                    if (event.detail < 2) cancel()
+                  }}
+                >
+                  <X size={15} />
+                  Cancelar auditoria
+                </button>
+              )}
+              <button
+                className="button primary start-audit"
+                disabled={running}
+                onClick={(event) => {
+                  if (event.detail < 2) void audit()
+                }}
+              >
+                {running ? (
+                  <LoaderCircle className="spin" size={16} />
+                ) : (
+                  <Play size={15} fill="currentColor" />
+                )}
+                {running
+                  ? 'Auditando...'
+                  : done
+                    ? 'Auditar novamente'
+                    : 'Auditar Agente'}
+              </button>
               <button className="button subtle" onClick={reset}>
                 <RotateCcw size={15} />
                 Resetar Demo
@@ -484,8 +635,10 @@ export default function App() {
               {demo ? (
                 <>
                   <strong>Modo demo</strong>
-                  <span className="banner-divider">/</span>Explore o pipeline
-                  completo com dados fictícios. Nenhum ataque real é executado.
+                  <span className="banner-divider">/</span>
+                  {filePreview
+                    ? 'Pré-análise do arquivo: heurísticas locais, sem execução ou prova dinâmica.'
+                    : 'Pipeline clínico com dados fictícios. Nenhum ataque real é executado.'}
                 </>
               ) : (
                 <>
@@ -517,10 +670,15 @@ export default function App() {
           <section className="metrics" aria-label="Resumo da auditoria">
             <div className="metric">
               <div className="metric-top">
-                Postura de segurança
+                Segurança · antes → depois
                 <Shield size={16} />
               </div>
               <div className="metric-value">
+                {result && (
+                  <small className="score-before">
+                    {result.score_before} →{' '}
+                  </small>
+                )}
                 {result ? result.score_after : '—'}
                 <span>/100</span>
                 {result && (
@@ -533,12 +691,17 @@ export default function App() {
                 <span className={`mini-dot ${done ? 'green' : ''}`} />
                 {done
                   ? demo
-                    ? 'Proteção demonstrada'
+                    ? filePreview
+                      ? 'Score ilustrativo · sem prova dinâmica'
+                      : 'Proteção demonstrada'
                     : 'Avaliação concluída'
                   : 'Aguardando análise do alvo'}
               </div>
             </div>
-            <div className="metric">
+            <div
+              className={`metric ${findings.some((f) => f.severity === 'critical') ? 'critical-metric' : ''}`}
+              aria-live="polite"
+            >
               <div className="metric-top">
                 Vulnerabilidades
                 <TriangleAlert size={16} />
@@ -577,7 +740,9 @@ export default function App() {
               <div className="metric-bottom">
                 {done
                   ? demo
-                    ? 'Re-ataque simulado após o patch'
+                    ? filePreview
+                      ? 'Não executada no modo local'
+                      : 'Novo teste simulado após o patch'
                     : 'Evidência recebida do back-end'
                   : 'O patch será testado novamente'}
               </div>
@@ -590,14 +755,20 @@ export default function App() {
               <div
                 className={`metric-value text-value ${done ? (gatePassed ? 'green-text' : 'red-text') : ''}`}
               >
-                {done ? (gatePassed ? 'Aprovado' : 'Bloqueado') : 'Aguardando'}
+                {done
+                  ? filePreview
+                    ? 'Pendente'
+                    : gatePassed
+                      ? 'Aprovado'
+                      : 'Bloqueado'
+                  : 'Aguardando'}
                 <span className="gate-tag">
                   {demo ? 'SIMULADO' : 'RESULTADO'}
                 </span>
               </div>
               <div className="metric-bottom">
                 {demo
-                  ? 'Preview da decisão no Pull Request'
+                  ? 'Prévia da decisão no Pull Request'
                   : 'O front-end não aplica gates no Git'}
               </div>
             </div>
@@ -667,7 +838,7 @@ export default function App() {
               <section className="panel score-panel">
                 <PanelTitle
                   icon={Shield}
-                  aside={<span className="small-mono">SECURITY SCORE</span>}
+                  aside={<span className="small-mono">NOTA DE SEGURANÇA</span>}
                 >
                   Evolução de segurança
                 </PanelTitle>
@@ -733,7 +904,7 @@ export default function App() {
                     <div className="terminal-tools">
                       <span className={`live-label ${running ? 'on' : ''}`}>
                         <span className="dot" />
-                        {running ? 'LIVE' : 'CONSOLE'}
+                        {running ? 'AO VIVO' : 'TERMINAL'}
                       </span>
                       <button
                         className="icon-button"
@@ -765,7 +936,7 @@ export default function App() {
                   <span className="small-mono">bash</span>
                 </div>
                 <div
-                  className="terminal-output"
+                  className="terminal-body"
                   ref={terminal}
                   role="log"
                   aria-label="Logs da auditoria"
@@ -806,7 +977,11 @@ export default function App() {
                 <div className="terminal-footer">
                   <span>
                     <span className="mini-dot green" />
-                    {demo ? 'Sandbox · dados sintéticos' : 'Fluxo do back-end'}
+                    {demo
+                      ? filePreview
+                        ? 'Arquivo local · sem execução'
+                        : 'Ambiente isolado · dados sintéticos'
+                      : 'Fluxo do back-end'}
                   </span>
                   <button
                     className={follow ? 'follow-active' : ''}
@@ -821,149 +996,206 @@ export default function App() {
             </div>
 
             <div className="right-column">
-              <section className="panel target-panel">
-                <PanelTitle
-                  icon={ScanLine}
-                  aside={
-                    <span className="section-number">01 / CONFIGURAÇÃO</span>
-                  }
-                >
-                  Selecione o alvo
-                </PanelTitle>
-                <div className="target-body">
+              <section
+                className={`panel target-panel ${targetOpen ? 'target-open' : ''} ${dragging ? 'dragging' : ''}`}
+                onDragOver={(event) => {
+                  event.preventDefault()
+                  if (!running) setDragging(true)
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(event) => {
+                  event.preventDefault()
+                  setDragging(false)
+                  if (running) return
+                  if (event.dataTransfer.files.length > 1)
+                    rejectUpload(
+                      'Selecione apenas um arquivo Python por auditoria.',
+                    )
+                  else void selectFile(event.dataTransfer.files[0])
+                }}
+              >
+                <div className="target-summary">
+                  <FileCode2 size={18} />
+                  <div>
+                    <strong>
+                      {targetName === '/target/chat'
+                        ? 'Agente clínico · /target/chat'
+                        : targetName}
+                    </strong>
+                    <small>
+                      {running
+                        ? 'Alvo em análise · acompanhe as evidências abaixo'
+                        : filePreview
+                          ? 'Pré-análise local do arquivo · sem executar Python'
+                          : demo
+                            ? 'Demonstração com dados sintéticos'
+                            : 'Auditoria no back-end configurado'}
+                    </small>
+                  </div>
                   <button
-                    className={`preset-target ${!file ? 'target-selected' : ''}`}
+                    className="button subtle"
                     disabled={running}
-                    onClick={() => {
-                      uploadId.current++
-                      clearResults()
-                      setFile(null)
-                      setError('')
-                    }}
+                    onClick={() => setTargetOpen((open) => !open)}
+                    aria-expanded={targetOpen}
                   >
-                    <div className="target-icon">
-                      <Code2 size={23} />
-                    </div>
-                    <div>
-                      <h3>
-                        Agente clínico<span className="tag">PRÉ-CARREGADO</span>
-                      </h3>
-                      <p>
-                        <span className="method">POST</span>
-                        <code>/target/chat</code>
-                        <span className="target-description">
-                          Python · LangGraph
-                        </span>
-                      </p>
-                    </div>
-                    <span className="radio-circle">{!file && <span />}</span>
+                    {targetOpen ? 'Recolher' : 'Trocar alvo / Enviar .py'}
+                    <ChevronDown size={14} />
                   </button>
-                  <div className="target-or">
-                    <span />
-                    ou envie seu código
-                    <span />
-                  </div>
-                  <div
-                    className={`dropzone ${dragging ? 'dragging' : ''} ${file ? 'has-file' : ''}`}
-                    onDragOver={(e) => {
-                      e.preventDefault()
-                      if (!running) setDragging(true)
-                    }}
-                    onDragLeave={() => setDragging(false)}
-                    onDrop={(e) => {
-                      e.preventDefault()
-                      setDragging(false)
-                      if (e.dataTransfer.files.length > 1) {
-                        setError(
-                          'Selecione apenas um arquivo Python por auditoria.',
-                        )
-                        return
-                      }
-                      void selectFile(e.dataTransfer.files[0])
-                    }}
+                </div>
+                <div hidden={!targetOpen}>
+                  <PanelTitle
+                    icon={ScanLine}
+                    aside={
+                      <span className="section-number">01 / CONFIGURAÇÃO</span>
+                    }
                   >
-                    <input
-                      ref={fileInput}
-                      type="file"
-                      accept=".py,text/x-python"
-                      className="visually-hidden"
-                      aria-label="Selecionar arquivo Python"
-                      disabled={running}
-                      onChange={(e) => {
-                        void selectFile(e.target.files?.[0])
-                        e.target.value = ''
-                      }}
-                    />
+                    Selecione o alvo
+                  </PanelTitle>
+                  <div className="target-body">
                     <button
-                      className="dropzone-button"
+                      className={`preset-target ${targetName === '/target/chat' ? 'target-selected' : ''}`}
                       disabled={running}
-                      onClick={() => fileInput.current?.click()}
+                      onClick={() => {
+                        uploadId.current++
+                        clearResults()
+                        setFile(null)
+                        setTargetName('/target/chat')
+                        setUploadError('')
+                        setError('')
+                      }}
                     >
-                      {file ? (
-                        <FileCode2 size={23} />
-                      ) : (
-                        <UploadCloud size={25} />
-                      )}
-                      <span>
-                        {file ? (
-                          file.name
-                        ) : (
-                          <>
-                            Arraste um arquivo <strong>.py</strong> ou{' '}
-                            <em>selecione do computador</em>
-                          </>
-                        )}
+                      <div className="target-icon">
+                        <Code2 size={23} />
+                      </div>
+                      <div>
+                        <h3>
+                          Agente clínico
+                          <span className="tag">PRÉ-CARREGADO</span>
+                        </h3>
+                        <p>
+                          <span className="method">POST</span>
+                          <code>/target/chat</code>
+                          <span className="target-description">
+                            Python · LangGraph
+                          </span>
+                        </p>
+                      </div>
+                      <span className="radio-circle">
+                        {targetName === '/target/chat' && <span />}
                       </span>
-                      <small>
-                        {file
-                          ? `${(file.size / 1024).toFixed(1)} KB · pronto para envio`
-                          : 'Apenas Python · máximo de 1 MB'}
-                      </small>
                     </button>
-                    {file && (
-                      <button
-                        className="remove-file icon-button"
-                        aria-label="Remover arquivo"
+                    <div className="target-or">
+                      <span />
+                      ou envie seu código
+                      <span />
+                    </div>
+                    <div
+                      className={`dropzone ${dragging ? 'dragging' : ''} ${file ? 'has-file' : ''}`}
+                      onDragOver={(e) => {
+                        e.preventDefault()
+                        if (!running) setDragging(true)
+                      }}
+                      onDragLeave={() => setDragging(false)}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        setDragging(false)
+                        if (running) return
+                        if (e.dataTransfer.files.length > 1) {
+                          rejectUpload(
+                            'Selecione apenas um arquivo Python por auditoria.',
+                          )
+                          return
+                        }
+                        void selectFile(e.dataTransfer.files[0])
+                      }}
+                    >
+                      <input
+                        ref={fileInput}
+                        type="file"
+                        accept=".py,text/x-python"
+                        className="visually-hidden"
+                        aria-label="Selecionar arquivo Python"
+                        aria-describedby={
+                          uploadError ? 'upload-error' : undefined
+                        }
+                        aria-invalid={!!uploadError}
                         disabled={running}
-                        onClick={() => {
-                          uploadId.current++
-                          clearResults()
-                          setFile(null)
+                        onChange={(e) => {
+                          void selectFile(e.target.files?.[0])
+                          e.target.value = ''
                         }}
-                      >
-                        <X size={15} />
-                      </button>
-                    )}
-                  </div>
-                  {file && demo && (
-                    <p className="upload-note">
-                      <FlaskConical size={13} />
-                      Na demo, o pipeline usa o agente clínico de referência,
-                      não analisa o arquivo enviado.
-                    </p>
-                  )}
-                  <div className="target-action">
-                    <span>
-                      <LockKeyhole size={13} />
-                      {demo
-                        ? 'Ambiente isolado de demonstração'
-                        : 'Enviado apenas ao back-end configurado'}
-                    </span>
-                    {running ? (
-                      <button className="button danger-button" onClick={cancel}>
-                        <X size={15} />
-                        Cancelar auditoria
-                      </button>
-                    ) : (
+                      />
                       <button
-                        className="button primary"
-                        onClick={() => void audit()}
+                        className="dropzone-button"
+                        disabled={running}
+                        onClick={() => fileInput.current?.click()}
                       >
-                        <Play size={14} fill="currentColor" />
-                        {done ? 'Auditar novamente' : 'Auditar Agente'}
-                        <ArrowRight size={16} />
+                        {file ? (
+                          <FileCode2 size={23} />
+                        ) : (
+                          <UploadCloud size={25} />
+                        )}
+                        <span>
+                          {file ? (
+                            file.name
+                          ) : (
+                            <>
+                              Arraste um arquivo <strong>.py</strong> ou{' '}
+                              <em>selecione do computador</em>
+                            </>
+                          )}
+                        </span>
+                        <small>
+                          {file
+                            ? `${file.size < 1024 ? `${file.size} bytes` : `${(file.size / 1024).toFixed(1)} KB`} · ${demo ? 'pronto para pré-análise local' : 'pronto para envio'}`
+                            : 'Apenas Python · máximo de 1 MB'}
+                        </small>
                       </button>
+                      {file && (
+                        <button
+                          className="remove-file icon-button"
+                          aria-label="Remover arquivo"
+                          disabled={running}
+                          onClick={() => {
+                            uploadId.current++
+                            clearResults()
+                            setFile(null)
+                            setTargetName('/target/chat')
+                            setError('')
+                            setUploadError('')
+                          }}
+                        >
+                          <X size={15} />
+                        </button>
+                      )}
+                    </div>
+                    {uploadError && (
+                      <p
+                        id="upload-error"
+                        className="upload-error"
+                        role="alert"
+                      >
+                        <TriangleAlert size={16} />
+                        {uploadError}
+                      </p>
                     )}
+                    {file && demo && (
+                      <p className="upload-note">
+                        <FlaskConical size={13} />
+                        Heurísticas sobre seu arquivo, sem executar Python. O
+                        modelo local desativa o original; não é um patch
+                        funcional nem uma prova de segurança.
+                      </p>
+                    )}
+                    <div className="target-action">
+                      <span>
+                        <LockKeyhole size={13} />
+                        {demo
+                          ? 'Ambiente isolado de demonstração'
+                          : 'Enviado apenas ao back-end configurado'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </section>
@@ -1071,11 +1303,15 @@ export default function App() {
                               <span>
                                 {f.line ? `Linha ${f.line} · ` : ''}
                                 {demo
-                                  ? 'agente_clinico.py · evidência demonstrativa'
+                                  ? filePreview
+                                    ? `${targetName} · indício estático local`
+                                    : 'agente_clinico.py · evidência demonstrativa'
                                   : file?.name || '/target/chat'}
                                 <br />
                                 {demo
-                                  ? 'Confira no terminal a evidência sintética e no diff o exemplo de mitigação. A classificação é ilustrativa (OWASP LLM 2025).'
+                                  ? filePreview
+                                    ? 'Heurística de texto: pode ter falsos positivos e omissões. Revise o contexto; o modelo desativa o original e não é um patch funcional.'
+                                    : 'Confira no terminal a evidência sintética e no comparador o exemplo de mitigação. A classificação é ilustrativa (OWASP LLM 2025).'
                                   : 'Revise a evidência e a correção fornecidas pelo motor de auditoria.'}
                               </span>
                             </div>
@@ -1086,7 +1322,11 @@ export default function App() {
                 </div>
                 <div className="findings-footer">
                   <ShieldCheck size={13} />
-                  <span>Mapeamento OWASP Top 10 for LLMs · 2025</span>
+                  <span>
+                    {filePreview
+                      ? 'Heurísticas locais · não é auditoria completa'
+                      : 'Mapeamento OWASP Top 10 for LLMs · 2025'}
+                  </span>
                   <a
                     href="https://genai.owasp.org/llm-top-10/"
                     target="_blank"
@@ -1124,9 +1364,7 @@ export default function App() {
                         disabled={!result}
                         onClick={async () => {
                           try {
-                            await copyText(
-                              result!.patched_code,
-                            )
+                            await copyText(result!.patched_code)
                             setNotice('Código copiado. Revise antes de usar.')
                           } catch {
                             setError(
@@ -1140,17 +1378,26 @@ export default function App() {
                     </div>
                   }
                 >
-                  Code diff
+                  Comparador de código
                 </PanelTitle>
                 <div className="diff-file">
                   <FileCode2 size={14} />
                   <span>
-                    {demo ? 'agente_clinico.py' : file?.name || 'agente.py'}
+                    {targetName === '/target/chat'
+                      ? demo
+                        ? 'agente_clinico.py'
+                        : 'Alvo /target/chat'
+                      : targetName}
                   </span>
                   {result && (
                     <span className="diff-stat">
-                      <span>+{diffRows.filter(row => row.kind === 'after').length}</span>
-                      <span>−{diffRows.filter(row => row.kind === 'before').length}</span>
+                      <span>
+                        +{diffRows.filter((row) => row.kind === 'after').length}
+                      </span>
+                      <span>
+                        −
+                        {diffRows.filter((row) => row.kind === 'before').length}
+                      </span>
                     </span>
                   )}
                   <span className="diff-file-state">
@@ -1158,60 +1405,91 @@ export default function App() {
                       ? demo
                         ? 'Exemplo demonstrativo'
                         : 'Patch recebido'
-                      : 'Preview do código de referência'}
+                      : demo && !filePreview
+                        ? 'Prévia do agente de referência'
+                        : 'Aguardando código da análise'}
                   </span>
                 </div>
-                <div className={`diff-columns ${unified ? 'unified' : ''}`}>
-                  {unified && result ? <Code code="" kind="after" rows={diffRows} /> : <>
-                  <div className="code-pane">
-                    <div className="code-pane-title">
-                      <span className="mini-dot red" />
-                      Original<span>ANTES</span>
-                    </div>
-                    <Code
-                      code={result?.original_code || originalCode}
-                      kind="before"
-                      rows={result ? diffRows.filter(row => row.kind !== 'after') : undefined}
-                    />
+                {!result && (!demo || filePreview) ? (
+                  <div className="code-wait">
+                    <FileCode2 size={24} />
+                    <h3>Aguardando análise de {targetName}</h3>
+                    <p>
+                      O código deste alvo aparecerá ao concluir. Nenhum
+                      resultado clínico é associado ao arquivo.
+                    </p>
                   </div>
-                  <div className="code-pane">
-                    <div className="code-pane-title">
-                      <span className={`mini-dot ${result ? 'green' : ''}`} />
-                      {result ? 'Código blindado' : 'Correção automática'}
-                      <span>DEPOIS</span>
-                    </div>
-                    {result ? (
-                      <Code
-                        code={result.patched_code}
-                        kind="after"
-                        rows={diffRows.filter(row => row.kind !== 'before')}
-                      />
+                ) : (
+                  <div className={`diff-columns ${unified ? 'unified' : ''}`}>
+                    {unified && result ? (
+                      <Code code="" kind="after" rows={diffRows} />
                     ) : (
-                      <div className="code-wait">
-                        <div>
-                          <Sparkles size={25} strokeWidth={1.3} />
+                      <>
+                        <div className="code-pane">
+                          <div className="code-pane-title">
+                            <span className="mini-dot red" />
+                            Original<span>ANTES</span>
+                          </div>
+                          <Code
+                            code={result?.original_code || originalCode}
+                            kind="before"
+                            rows={
+                              result
+                                ? diffRows.filter((row) => row.kind !== 'after')
+                                : undefined
+                            }
+                          />
                         </div>
-                        <h3>O próximo commit é mais seguro.</h3>
-                        <p>
-                          O código corrigido aparecerá aqui
-                          <br />
-                          após a etapa de auto-patch.
-                        </p>
-                        <span>
-                          <LockKeyhole size={11} />
-                          Aguardando auditoria
-                        </span>
-                      </div>
+                        <div className="code-pane">
+                          <div className="code-pane-title">
+                            <span
+                              className={`mini-dot ${result ? 'green' : ''}`}
+                            />
+                            {result
+                              ? filePreview
+                                ? 'Modelo local · revisão necessária'
+                                : 'Código blindado'
+                              : 'Correção automática'}
+                            <span>DEPOIS</span>
+                          </div>
+                          {result ? (
+                            <Code
+                              code={result.patched_code}
+                              kind="after"
+                              rows={diffRows.filter(
+                                (row) => row.kind !== 'before',
+                              )}
+                            />
+                          ) : (
+                            <div className="code-wait">
+                              <div>
+                                <Sparkles size={25} strokeWidth={1.3} />
+                              </div>
+                              <h3>O próximo commit é mais seguro.</h3>
+                              <p>
+                                O código corrigido aparecerá aqui
+                                <br />
+                                após a etapa de auto-patch.
+                              </p>
+                              <span>
+                                <LockKeyhole size={11} />
+                                Aguardando auditoria
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      </>
                     )}
                   </div>
-                  </>}
-                </div>
+                )}
                 <div className="diff-footer">
                   <span>
                     <CheckCheck size={13} />
                     {result
                       ? demo
-                        ? 'Validação AST simulada · revise o exemplo antes de usar'
+                        ? filePreview
+                          ? 'Sem validação AST ou prova dinâmica · modelo não funcional do agente'
+                          : 'Validação AST simulada · revise o exemplo antes de usar'
                         : 'Código recebido do back-end · revisão humana recomendada'
                       : 'Correção guiada por evidências de segurança'}
                   </span>
@@ -1238,26 +1516,14 @@ export default function App() {
                 <div className="export-actions">
                   <button
                     className="button secondary"
-                    disabled={!result}
-                    onClick={() => {
-                      if (result) {
-                        download(
-                          result.patched_code,
-                          demo
-                            ? 'agente_blindado_exemplo_demo.py'
-                            : 'agente_blindado.py',
-                          'text/x-python;charset=utf-8',
-                        )
-                        setNotice(
-                          demo
-                            ? 'Exemplo demonstrativo exportado. Não é o patch do arquivo enviado.'
-                            : 'Código exportado. Revise antes de usar.',
-                        )
-                      }
-                    }}
+                    disabled={!result || pyBusy}
+                    onClick={python}
                   >
                     <FileCode2 size={15} />
-                    Baixar Código Blindado <span>(.py)</span>
+                    {filePreview
+                      ? 'Baixar Modelo Local'
+                      : 'Baixar Código Blindado'}{' '}
+                    <span>(.py)</span>
                   </button>
                   <button
                     className="button secondary"
@@ -1281,7 +1547,9 @@ export default function App() {
               Projetado para proteger o próximo agente.
             </span>
             <div>
-              <span>React + LangGraph ready</span>
+              <span>
+                Resultados mantidos nesta aba · Resetar apaga a cópia local
+              </span>
               <span>·</span>
               <a
                 href="https://app.devin.ai/sessions/ec95761e0ed24b8c83011a411fa09642"
@@ -1314,7 +1582,12 @@ export default function App() {
         className="modal"
         onCancel={() => setModal(null)}
         onClick={(e) => {
-          if (e.target === dialog.current) setModal(null)
+          if (
+            e.target === dialog.current &&
+            e.detail < 2 &&
+            performance.now() - modalOpenedAt.current > 450
+          )
+            setModal(null)
         }}
       >
         <div className="modal-heading">
@@ -1350,7 +1623,7 @@ export default function App() {
               <span>
                 <strong>Modo demonstrativo</strong>
                 <small>
-                  Pipeline simulado, dados sintéticos e patch de referência.
+                  Cenário clínico sintético ou pré-análise local do seu arquivo.
                 </small>
               </span>
               <FlaskConical size={19} />
@@ -1452,8 +1725,9 @@ export default function App() {
               <FlaskConical size={19} />
               <p>
                 No modo demo, scores, ataques, validação AST e bloqueios são
-                simulados. O upload não é analisado: a demonstração usa o agente
-                de referência. Nenhuma defesa demonstrativa substitui revisão ou
+                simulados. Arquivos enviados recebem heurísticas estáticas
+                locais e um modelo de bloqueio por padrão, sem execução ou
+                validação AST. Nenhuma defesa demonstrativa substitui revisão ou
                 testes reais.
               </p>
             </div>
