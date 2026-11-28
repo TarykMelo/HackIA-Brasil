@@ -164,13 +164,16 @@ function containsEmail(token: string): boolean {
     const next = token.indexOf('@', at + 1)
     if (at > start) {
       const domain =
-        /^[\p{L}\p{N}.-]+/u.exec(
+        /^[\p{L}\p{M}\p{N}.-]+/u.exec(
           token.slice(at + 1, next === -1 ? undefined : next),
         )?.[0] ?? ''
       let end = domain.length
       while (end > 0 && domain[end - 1] === '.') end--
       const dot = domain.lastIndexOf('.', end - 1)
-      if (dot > 0 && /^[\p{L}]{2,}$/u.test(domain.slice(dot + 1, end)))
+      if (
+        dot > 0 &&
+        /^(?:[\p{L}\p{M}]{2,}|xn--[a-z0-9-]+)$/iu.test(domain.slice(dot + 1, end))
+      )
         return true
     }
     start = at + 1
@@ -182,7 +185,7 @@ function containsEmail(token: string): boolean {
 export function maskText(text: string): string {
   return text
     .replace(/\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}\b/g, '[CPF MASCARADO]')
-    .replace(/[\p{L}\p{N}.!#$%&'*+\/=?^_`{|}~@-]+/gu, (token) => {
+    .replace(/[\p{L}\p{M}\p{N}.!#$%&'*+\/=?^_`{|}~@-]+/gu, (token) => {
       // Whole-token replacement avoids leaking an address joined to another
       // separator while keeping versioned dependency URLs intact.
       return containsEmail(token) ? '[E-MAIL MASCARADO]' : token

@@ -61,6 +61,9 @@ test('masks emails before any separator without erasing versioned dependency evi
     '@alice@example.com',
     'alice@example.com.',
     'pré.usuário+tag@sub.exemplo.com',
+    'usuario@exemplo.xn--p1ai',
+    'usuario@exemplo.XN--P1AI@tag',
+    'pré.usuário@exemplo.рф'.normalize('NFD'),
   ])
     assert.equal(maskText(address), '[E-MAIL MASCARADO]')
   for (const url of [

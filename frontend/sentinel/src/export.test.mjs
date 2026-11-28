@@ -24,7 +24,7 @@ function content(bytes) {
 }
 const hex = (text) => Buffer.from(text, 'latin1').toString('hex')
 test('local Black-Box PDF is masked and inconclusive without scores or a safe verdict', async () => {
-  const pii = '123.456.789-09 paciente@example.test@tag'
+  const pii = '123.456.789-09 paciente@example.test@tag paciente@exemplo.xn--p1ai'
   // Deliberately bypass display sanitization: the PDF itself must mask fields.
   const result = toAuditResult(
     auditReport({
@@ -55,6 +55,7 @@ test('local Black-Box PDF is masked and inconclusive without scores or a safe ve
       !text.includes(hex('paciente@example.test')),
   )
   assert.ok(!text.includes(hex('100/100')))
+  assert.ok(!text.includes(hex('paciente@exemplo.xn--p1ai')))
   assert.ok(!text.includes(hex('Score informado pelo backend (depois)')))
 })
 test('local White-Box PDF shares pending gate and invalid-AST failure rules with the UI', async () => {
