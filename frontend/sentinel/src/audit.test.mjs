@@ -50,6 +50,18 @@ test('sends .py as multipart file without overriding boundary', async () => {
   await runRemote('https://example.com', file, new AbortController().signal, () => {})
 })
 
+test('accepts case-insensitive JSON and SSE media types with parameters', async () => {
+  for (const [contentType, body] of [
+    ['Application/JSON; Charset=UTF-8', JSON.stringify(validResult)],
+    ['Text/Event-Stream; Charset=UTF-8', `data: ${JSON.stringify({ type: 'complete', result: validResult })}\n\n`],
+  ]) {
+    globalThis.fetch = async () => new Response(body, { headers: { 'Content-Type': contentType } })
+    const events = []
+    await runRemote('https://example.com', null, new AbortController().signal, e => events.push(e))
+    assert.equal(events.at(-1).result.score_after, 96)
+  }
+})
+
 test('streams chunked SSE in order, including CRLF and EOF frame', async () => {
   const data = `data: {"type":"step","step":1}\r\n\r\ndata: {"type":"log","level":"info","message":"pronto"}\r\n\r\ndata: ${JSON.stringify({ type: 'complete', result: validResult })}`
   const bytes = new TextEncoder().encode(data)

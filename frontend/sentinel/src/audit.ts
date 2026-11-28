@@ -182,12 +182,13 @@ export async function runRemote(
     throw new Error(
       `O back-end respondeu HTTP ${response.status}. Verifique a URL e a rota da auditoria.`,
     )
-  if (response.headers.get('content-type')?.includes('application/json')) {
+  const mediaType = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
+  if (mediaType === 'application/json') {
     emit({ type: 'complete', result: parseResult(await response.json()) })
     return
   }
   if (
-    !response.headers.get('content-type')?.includes('text/event-stream') ||
+    mediaType !== 'text/event-stream' ||
     !response.body
   )
     throw new Error(
