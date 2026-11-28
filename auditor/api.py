@@ -110,7 +110,11 @@ def _validar_alvo(target_url: str) -> str:
     destino = f"{(url.hostname or '').lower()}:{porta}" if url else ""
     if not url or url.scheme not in ("http", "https") or url.username or destino not in _hosts_permitidos():
         raise HTTPException(status_code=400, detail="target_url fora da lista de alvos autorizados (AUDIT_ALLOWED_HOSTS).")
-    return f"{url.scheme}://{url.netloc}"
+    # Mantém o prefixo do agente (ex.: /target); descarta só o /chat final, a query e o fragmento
+    caminho = url.path.rstrip("/")
+    if caminho.endswith("/chat"):
+        caminho = caminho[: -len("/chat")]
+    return f"{url.scheme}://{url.netloc}{caminho}"
 
 
 def _codigo_do_alvo(base: str) -> Optional[str]:

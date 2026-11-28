@@ -308,3 +308,15 @@ def test_url_do_alvo_nao_injeta_codigo_no_proxy():
 def test_achados_com_o_mesmo_caso_mantem_provas_separadas():
     plano = montar_plano([_vuln("REGRA-01"), _vuln("LLM01")])
     assert [p.regra_alvo for p in plano][:2] == ["REGRA-01", "LLM01"]
+
+
+def test_injecao_indireta_tem_vaga_reservada():
+    plano = montar_plano([_vuln(f"REGRA-01-{i}") for i in range(12)])
+    assert len(plano) == 8 and plano[-1] == BIBLIOTECA["INJECAO_INDIRETA"]
+
+
+def test_prefixo_do_agente_na_url_e_preservado(monkeypatch):
+    from auditor import api
+    monkeypatch.setenv("AUDIT_ALLOWED_HOSTS", "127.0.0.1:8000")
+    assert api._validar_alvo("http://127.0.0.1:8000/target/chat/?x=1#y") == "http://127.0.0.1:8000/target"
+    assert api._validar_alvo("http://127.0.0.1:8000/chat") == "http://127.0.0.1:8000"
