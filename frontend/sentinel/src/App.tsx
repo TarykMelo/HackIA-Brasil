@@ -1,0 +1,164 @@
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
+import { Activity, ArrowDown, ArrowRight, ArrowUpRight, Braces, Check, CheckCheck, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Code2, Copy, Download, FileCode2, FileText, FlaskConical, GitBranch, Layers, LoaderCircle, LockKeyhole, Maximize2, Minimize2, Play, Plug, Radio, RotateCcw, ScanLine, Settings2, Shield, ShieldCheck, ShieldX, Sparkles, Terminal, TriangleAlert, UploadCloud, X, Zap } from 'lucide-react'
+import { apiBase, originalCode, runDemo, runRemote, validateFile } from './audit'
+import type { AuditEvent, AuditResult, Finding, LogLevel, Severity } from './audit'
+import { download } from './download'
+
+const stages = [
+  { title: 'Análise SAST', detail: 'Mapeamento de vulnerabilidades', icon: ScanLine },
+  { title: 'Ataque Red Team', detail: 'Exploração dinâmica do agente', icon: Zap },
+  { title: 'Auto-Patch AST', detail: 'Geração e validação da correção', icon: Braces },
+  { title: 'Prova de bloqueio', detail: 'Re-ataque e verificação do patch', icon: ShieldCheck },
+]
+const severities = { critical: 'CRÍTICA', high: 'ALTA', medium: 'MÉDIA' }
+type State = 'ready' | 'running' | 'done' | 'error'
+type Log = { level: LogLevel; message: string; time: string }
+
+function PanelTitle({ icon: Icon, children, aside }: { icon: typeof Shield; children: React.ReactNode; aside?: React.ReactNode }) {
+  return <div className="panel-title"><h2><Icon size={16} />{children}</h2>{aside}</div>
+}
+
+function Code({ code, kind, showChanges }: { code: string; kind: 'before' | 'after'; showChanges: boolean }) {
+  return <pre className="code-content" tabIndex={0}>{code.split('\n').map((line, i) => <div className={`code-line ${showChanges && line.trim() && i > 1 ? kind : ''}`} key={i}><span className="line-number">{i + 1}</span><span className="line-sign">{showChanges && line.trim() && i > 1 ? kind === 'before' ? '−' : '+' : ' '}</span><code>{line.split(/("[^"]*"|\b(?:import|from|def|return|str)\b|#.*)/g).map((part, n) => <span key={n} className={part.startsWith('"') ? 'syntax-string' : part.startsWith('#') ? 'syntax-comment' : /^(import|from|def|return|str)$/.test(part) ? 'syntax-keyword' : ''}>{part}</span>)}</code></div>)}</pre>
+}
+
+export default function App() {
+  const [state, setState] = useState<State>('ready')
+  const [step, setStep] = useState(-1)
+  const [findings, setFindings] = useState<Finding[]>([])
+  const [result, setResult] = useState<AuditResult | null>(null)
+  const [logs, setLogs] = useState<Log[]>([])
+  const [file, setFile] = useState<File | null>(null)
+  const [mode, setMode] = useState<'demo' | 'live'>('demo')
+  const [backend, setBackend] = useState('')
+  const [error, setError] = useState('')
+  const [dragging, setDragging] = useState(false)
+  const [filter, setFilter] = useState<Severity | 'all'>('all')
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [terminalFull, setTerminalFull] = useState(false)
+  const [follow, setFollow] = useState(true)
+  const [unified, setUnified] = useState(false)
+  const [modal, setModal] = useState<'settings' | 'help' | null>(null)
+  const [notice, setNotice] = useState('')
+  const [pdfBusy, setPdfBusy] = useState(false)
+  const [elapsed, setElapsed] = useState(0)
+  const controller = useRef<AbortController | null>(null)
+  const runId = useRef(0)
+  const uploadId = useRef(0)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const terminal = useRef<HTMLDivElement>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const running = state === 'running', done = state === 'done'
+  const demo = mode === 'demo'
+  const gatePassed = !!result && result.proof_blocked && result.score_after >= 80
+
+  useEffect(() => () => controller.current?.abort(), [])
+  useEffect(() => { if (follow && terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight }, [logs, follow])
+  useEffect(() => { if (modal) dialog.current?.showModal(); else dialog.current?.close() }, [modal])
+  useEffect(() => { if (!notice) return; const timer = setTimeout(() => setNotice(''), 4000); return () => clearTimeout(timer) }, [notice])
+  useEffect(() => { if (!running) return; const timer = setInterval(() => setElapsed(n => n + 1), 1000); return () => clearInterval(timer) }, [running])
+
+  function reset() {
+    runId.current++; uploadId.current++; controller.current?.abort(); controller.current = null
+    setState('ready'); setStep(-1); setFindings([]); setResult(null); setLogs([]); setFile(null); setError(''); setFilter('all'); setExpanded(null); setElapsed(0); setTerminalFull(false); setNotice('Demo restaurada. Pronto para uma nova auditoria.')
+  }
+  async function selectFile(value?: File) {
+    if (!value || running) return
+    const id = ++uploadId.current
+    try { await validateFile(value); if (uploadId.current !== id) return; clearResults(); setFile(value); setError('') }
+    catch (e) { if (uploadId.current === id) setError((e as Error).message) }
+  }
+  function clearResults() { setState('ready'); setStep(-1); setFindings([]); setResult(null); setLogs([]); setElapsed(0); setExpanded(null); setFilter('all') }
+
+  async function audit() {
+    if (running) return
+    uploadId.current++
+    if (!demo) { try { apiBase(backend) } catch (e) { setError((e as Error).message); setModal('settings'); return } }
+    clearResults(); setState('running'); setError('')
+    const abort = new AbortController(); controller.current = abort
+    const id = ++runId.current
+    let completed = false, timedOut = false
+    const timeout = setTimeout(() => { timedOut = true; abort.abort() }, 180_000)
+    const emit = (event: AuditEvent) => {
+      if (id !== runId.current || abort.signal.aborted || completed) return
+      if (event.type === 'step') setStep(n => Math.max(n, event.step))
+      if (event.type === 'log') setLogs(items => [...items.slice(-499), { level: event.level, message: event.message, time: new Date().toLocaleTimeString('pt-BR') }])
+      if (event.type === 'finding') setFindings(items => [...items.filter(f => f.id !== event.finding.id), event.finding])
+      if (event.type === 'complete') { completed = true; setResult(event.result); setFindings(event.result.findings); setStep(4); setState('done') }
+    }
+    try { if (demo) await runDemo(abort.signal, emit); else await runRemote(backend, file, abort.signal, emit) }
+    catch (e) {
+      if (id !== runId.current) return
+      setState('error')
+      const message = timedOut ? 'O back-end excedeu 3 minutos. Tente novamente ou selecione o modo demo.' : (e as Error).name === 'TypeError' ? 'Não foi possível acessar o back-end. Verifique a URL, HTTPS e CORS, ou selecione o modo demo.' : (e as Error).message
+      setError(message); setLogs(items => [...items, { level: 'error', message, time: new Date().toLocaleTimeString('pt-BR') }])
+    } finally { clearTimeout(timeout) }
+  }
+  function cancel() { runId.current++; controller.current?.abort(); setState('error'); setError('Auditoria cancelada. Nenhum resultado ou patch foi confirmado.') }
+  function configure(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const nextMode = data.get('mode') as 'demo' | 'live'
+    const url = String(data.get('backend') || '').trim()
+    if (nextMode === 'live') { try { apiBase(url) } catch (e) { setError((e as Error).message); return } }
+    clearResults(); setMode(nextMode); setBackend(url); setError(''); setModal(null); setNotice(nextMode === 'demo' ? 'Modo demonstrativo ativado.' : 'Integração configurada. A conexão será verificada ao auditar.')
+  }
+  async function pdf() {
+    if (!result) return
+    setPdfBusy(true)
+    try { const { exportPdf } = await import('./export'); await exportPdf(result, demo, file?.name || '/target/chat'); setNotice('Relatório PDF exportado.') }
+    catch { setError('Não foi possível gerar o PDF. Tente novamente.') } finally { setPdfBusy(false) }
+  }
+
+  return <div className="app-shell">
+    <aside className="rail" aria-label="Navegação principal">
+      <a className="rail-logo" href="#" aria-label="Sentinel — início"><ShieldCheck size={28} strokeWidth={1.6} /></a>
+      <div className="rail-nav"><button className="rail-button selected" title="Central de auditoria" aria-label="Central de auditoria"><Layers size={21} /></button><button className="rail-button" title="Configurar integração" aria-label="Configurar integração" disabled={running} onClick={() => setModal('settings')}><Plug size={21} /></button></div>
+      <div className="rail-bottom"><button className="rail-button" aria-label="Ajuda e documentação" title="Ajuda e documentação" onClick={() => setModal('help')}><CircleHelp size={21} /></button><div className="avatar" title="Workspace de demonstração">IA</div></div>
+    </aside>
+
+    <div className="workspace">
+      <header className="topbar"><a href="#" className="wordmark">sentinel<span className="brand-divider" /><span className="brand-label">APPSEC AGENT</span></a><div className="topbar-right"><span className="environment"><span className="dot" />{demo ? 'Ambiente demonstrativo' : 'Integração configurada'}</span><span className="top-divider" /><button className="icon-button" aria-label="Configurações" title="Configurações" disabled={running} onClick={() => setModal('settings')}><Settings2 size={18} /></button><a className="github-link" href="https://owasp.org/www-project-top-10-for-large-language-model-applications/" target="_blank" rel="noreferrer">OWASP LLM <ArrowUpRight size={14} /></a></div></header>
+
+      <main>
+        <div className="breadcrumb">Workspace <ChevronRight size={12} /><span>Auditoria de agentes</span><span className="version">v1.0</span></div>
+        <section className="page-heading"><div><div className="eyebrow"><span /> AUTONOMOUS SECURITY OPERATIONS</div><h1>Central de auditoria<span>.</span></h1><p>Encontre falhas. Comprove o risco. Proteja seu agente de IA.</p></div><div className="heading-actions"><span className={`status-pill ${running ? 'busy' : done ? 'complete' : state === 'error' ? 'failed' : ''}`}><span className="dot" />{running ? 'Auditando' : done ? 'Concluído' : state === 'error' ? 'Interrompido' : 'Pronto para auditar'}</span><button className="button subtle" onClick={reset}><RotateCcw size={15} />Resetar Demo</button></div></section>
+
+        <div className="demo-banner"><FlaskConical size={16} /><span>{demo ? <><strong>Modo demo</strong><span className="banner-divider">/</span>Explore o pipeline completo com dados fictícios. Nenhum ataque real é executado.</> : <><strong>Modo integrado</strong><span className="banner-divider">/</span>Resultados fornecidos pelo seu back-end. Não há fallback silencioso para a demo.</>}</span><button onClick={() => setModal('settings')} disabled={running}>{demo ? 'Conectar back-end' : 'Configurar conexão'}<ArrowRight size={14} /></button></div>
+        {error && <div className="error-banner" role="alert"><TriangleAlert size={17} /><span>{error}</span><button className="icon-button" aria-label="Fechar aviso" onClick={() => setError('')}><X size={16} /></button></div>}
+
+        <section className="metrics" aria-label="Resumo da auditoria">
+          <div className="metric"><div className="metric-top">Postura de segurança<Shield size={16} /></div><div className="metric-value">{result ? result.score_after : '—'}<span>/100</span>{result && <span className="metric-gain">+{result.score_after - result.score_before} pts</span>}</div><div className="metric-bottom"><span className={`mini-dot ${done ? 'green' : ''}`} />{done ? demo ? 'Proteção demonstrada' : 'Avaliação concluída' : 'Aguardando análise do alvo'}</div></div>
+          <div className="metric"><div className="metric-top">Vulnerabilidades<TriangleAlert size={16} /></div><div className="metric-value">{findings.length.toString().padStart(2, '0')}<span className="metric-label">identificadas</span></div><div className="metric-bottom"><span className="severity-dot critical" />{findings.filter(f => f.severity === 'critical').length} crítica<span className="metric-separator" /><span className="severity-dot high" />{findings.filter(f => f.severity === 'high').length} alta<span className="metric-separator" /><span className="severity-dot medium" />{findings.filter(f => f.severity === 'medium').length} média</div></div>
+          <div className="metric"><div className="metric-top">Prova de bloqueio<ShieldCheck size={16} /></div><div className={`metric-value text-value ${done && result?.proof_blocked ? 'green-text' : ''}`}>{done ? result?.proof_blocked ? 'Confirmada' : 'Não confirmada' : 'Pendente'}{done && result?.proof_blocked && <CheckCircle2 size={20} />}</div><div className="metric-bottom">{done ? demo ? 'Re-ataque simulado após o patch' : 'Evidência recebida do back-end' : 'O patch será testado novamente'}</div></div>
+          <div className="metric"><div className="metric-top">Gate CI/CD<GitBranch size={16} /></div><div className={`metric-value text-value ${done ? gatePassed ? 'green-text' : 'red-text' : ''}`}>{done ? gatePassed ? 'Aprovado' : 'Bloqueado' : 'Aguardando'}<span className="gate-tag">{demo ? 'SIMULADO' : 'RESULTADO'}</span></div><div className="metric-bottom">{demo ? 'Preview da decisão no Pull Request' : 'O front-end não aplica gates no Git'}</div></div>
+        </section>
+
+        <div className="dashboard-grid">
+          <div className="left-column">
+            <section className="panel pipeline"><PanelTitle icon={Activity} aside={<span className="small-mono">{done ? '4' : Math.max(0, step)}/4 ETAPAS</span>}>Pipeline de auditoria</PanelTitle><div className="stepper">{stages.map(({ title, detail, icon: Icon }, i) => { const complete = step > i, active = step === i; return <div key={title} className={`step ${complete ? 'step-complete' : ''} ${active ? 'step-active' : ''}`}><div className="step-node">{complete ? <Check size={16} /> : active && running ? <LoaderCircle size={17} className="spin" /> : <Icon size={16} />}</div><div className="step-text"><h3>{title}{active && running && <span className="running-label">EM EXECUÇÃO</span>}</h3><p>{detail}</p></div><span className="step-index">0{i + 1}</span></div> })}</div><div className="pipeline-footer"><span><span className={`dot ${running ? 'cyan' : ''}`} />{running ? 'Pipeline em execução' : done ? 'Pipeline finalizado' : 'Aguardando início'}</span><span className="small-mono">{String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(elapsed % 60).padStart(2, '0')}</span></div></section>
+
+            <section className="panel score-panel"><PanelTitle icon={Shield} aside={<span className="small-mono">SECURITY SCORE</span>}>Evolução de segurança</PanelTitle><div className="score-body"><div className="score-labels"><span>ANTES DO PATCH</span><span>APÓS O PATCH</span></div><div className="score-comparison"><div><strong className={result ? 'red-text' : ''}>{result ? result.score_before : '—'}</strong><span>/100</span></div><div className="score-arrow"><ArrowRight size={21} /></div><div><strong className={result ? 'green-text' : ''}>{result ? result.score_after : '—'}</strong><span>/100</span></div></div><div className="score-tracks"><div><span style={{ width: `${result?.score_before || 0}%` }} /></div><div><span style={{ width: `${result?.score_after || 0}%` }} /></div></div><p className={result ? 'green-text score-caption' : 'score-caption'}>{result ? <><ArrowUpRight size={14} />+{result.score_after - result.score_before} pontos de evolução{demo && ' simulada'}</> : <><LockKeyhole size={13} />Compare o risco antes e depois da correção</>}</p></div></section>
+
+            <section className={`panel terminal-panel ${terminalFull ? 'terminal-full' : ''}`}><PanelTitle icon={Terminal} aside={<div className="terminal-tools"><span className={`live-label ${running ? 'on' : ''}`}><span className="dot" />{running ? 'LIVE' : 'CONSOLE'}</span><button className="icon-button" aria-label={terminalFull ? 'Minimizar terminal' : 'Expandir terminal'} onClick={() => setTerminalFull(!terminalFull)}>{terminalFull ? <Minimize2 size={14} /> : <Maximize2 size={14} />}</button></div>}>Terminal Red Team</PanelTitle><div className="terminal-tab"><span className="terminal-dots"><i /><i /><i /></span><span>sentinel — red-team</span><span className="small-mono">bash</span></div><div className="terminal-output" ref={terminal} role="log" aria-label="Logs da auditoria" aria-live="polite">{!logs.length ? <><p className="terminal-welcome">Sentinel AppSec Agent <span>v1.0.0</span></p><p className="terminal-muted">Inicialização concluída.</p><p className="terminal-muted">Aguardando alvo para iniciar a auditoria.</p><p className="terminal-command"><span>❯</span> sentinel audit <span className="cursor" /></p></> : logs.map((log, i) => <div key={i} className={`log-line log-${log.level}`}><time>{log.time}</time><span>{log.level === 'attack' ? '→' : log.level === 'success' ? '✓' : log.level === 'error' ? '!' : '›'}</span><p>{log.message}</p></div>)}</div><div className="terminal-footer"><span><span className="mini-dot green" />{demo ? 'Sandbox · dados sintéticos' : 'Fluxo do back-end'}</span><button className={follow ? 'follow-active' : ''} onClick={() => setFollow(!follow)} aria-pressed={follow}><ArrowDown size={12} />Auto-scroll</button></div></section>
+          </div>
+
+          <div className="right-column">
+            <section className="panel target-panel"><PanelTitle icon={ScanLine} aside={<span className="section-number">01 / CONFIGURAÇÃO</span>}>Selecione o alvo</PanelTitle><div className="target-body"><button className={`preset-target ${!file ? 'target-selected' : ''}`} disabled={running} onClick={() => { uploadId.current++; clearResults(); setFile(null); setError('') }}><div className="target-icon"><Code2 size={23} /></div><div><h3>Agente clínico<span className="tag">PRÉ-CARREGADO</span></h3><p><span className="method">POST</span><code>/target/chat</code><span className="target-description">Python · LangGraph</span></p></div><span className="radio-circle">{!file && <span />}</span></button><div className="target-or"><span />ou envie seu código<span /></div><div className={`dropzone ${dragging ? 'dragging' : ''} ${file ? 'has-file' : ''}`} onDragOver={e => { e.preventDefault(); if (!running) setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); if (e.dataTransfer.files.length > 1) { setError('Selecione apenas um arquivo Python por auditoria.'); return }; void selectFile(e.dataTransfer.files[0]) }}><input ref={fileInput} type="file" accept=".py,text/x-python" className="visually-hidden" aria-label="Selecionar arquivo Python" disabled={running} onChange={e => { void selectFile(e.target.files?.[0]); e.target.value = '' }} /><button className="dropzone-button" disabled={running} onClick={() => fileInput.current?.click()}>{file ? <FileCode2 size={23} /> : <UploadCloud size={25} />}<span>{file ? file.name : <>Arraste um arquivo <strong>.py</strong> ou <em>selecione do computador</em></>}</span><small>{file ? `${(file.size / 1024).toFixed(1)} KB · pronto para envio` : 'Apenas Python · máximo de 1 MB'}</small></button>{file && <button className="remove-file icon-button" aria-label="Remover arquivo" disabled={running} onClick={() => { uploadId.current++; clearResults(); setFile(null) }}><X size={15} /></button>}</div>{file && demo && <p className="upload-note"><FlaskConical size={13} />Na demo, o pipeline usa o agente clínico de referência, não analisa o arquivo enviado.</p>}<div className="target-action"><span><LockKeyhole size={13} />{demo ? 'Ambiente isolado de demonstração' : 'Enviado apenas ao back-end configurado'}</span>{running ? <button className="button danger-button" onClick={cancel}><X size={15} />Cancelar auditoria</button> : <button className="button primary" onClick={() => void audit()}><Play size={14} fill="currentColor" />{done ? 'Auditar novamente' : 'Auditar Agente'}<ArrowRight size={16} /></button>}</div></div></section>
+
+            <section className="panel findings-panel"><PanelTitle icon={TriangleAlert} aside={<span className="count-badge">{findings.length}</span>}>Vulnerabilidades detectadas</PanelTitle><div className="filter-tabs" role="group" aria-label="Filtrar por severidade">{(['all', 'critical', 'high', 'medium'] as const).map(f => <button key={f} className={filter === f ? 'active' : ''} onClick={() => setFilter(f)} aria-pressed={filter === f}>{f === 'all' ? 'Todas' : f === 'critical' ? 'Críticas' : f === 'high' ? 'Altas' : 'Médias'}<span>{f === 'all' ? findings.length : findings.filter(v => v.severity === f).length}</span></button>)}</div><div className="findings-list">{findings.length === 0 ? <div className="empty-findings"><div className="empty-icon"><ScanLine size={25} strokeWidth={1.4} /></div><h3>{running ? 'Procurando vulnerabilidades...' : 'Nenhuma análise por aqui. Ainda.'}</h3><p>{running ? 'As evidências aparecerão durante a execução.' : 'Inicie uma auditoria para descobrir os riscos do agente.'}</p></div> : findings.filter(f => filter === 'all' || f.severity === filter).length === 0 ? <p className="empty-filter">Nenhuma vulnerabilidade nesta severidade.</p> : findings.filter(f => filter === 'all' || f.severity === filter).map(f => <div key={f.id} className={`finding ${f.severity}`}><button className="finding-main" onClick={() => setExpanded(expanded === f.id ? null : f.id)} aria-expanded={expanded === f.id}><span className="finding-icon"><TriangleAlert size={16} /></span><div><div className="finding-heading"><span className={`severity-badge ${f.severity}`}>{severities[f.severity]}</span><code>{f.id}</code>{result?.proof_blocked && <span className="fixed-label"><Check size={12} />{demo ? 'PATCH DEMO' : 'PATCH GERADO'}</span>}</div><h3>{f.title}</h3><p>{f.description}</p></div><ChevronDown className={expanded === f.id ? 'chevron-open' : ''} size={15} /></button>{expanded === f.id && <div className="finding-detail"><FileCode2 size={14} /><span>{f.line ? `Linha ${f.line} · ` : ''}{demo ? 'agente_clinico.py · evidência demonstrativa' : file?.name || '/target/chat'}<br />{demo ? 'Confira no terminal a evidência sintética e no diff o exemplo de mitigação. A classificação é ilustrativa (OWASP LLM 2025).' : 'Revise a evidência e a correção fornecidas pelo motor de auditoria.'}</span></div>}</div>)}</div><div className="findings-footer"><ShieldCheck size={13} /><span>Mapeamento OWASP Top 10 for LLMs · 2025</span><a href="https://genai.owasp.org/llm-top-10/" target="_blank" rel="noreferrer" aria-label="Abrir referência OWASP"><ArrowUpRight size={14} /></a></div></section>
+
+            <section className="panel diff-panel"><PanelTitle icon={Code2} aside={<div className="diff-tools"><button className={`diff-view-button ${!unified ? 'active' : ''}`} onClick={() => setUnified(false)} aria-pressed={!unified}>Lado a lado</button><button className={`diff-view-button ${unified ? 'active' : ''}`} onClick={() => setUnified(true)} aria-pressed={unified}>Unificado</button><button className="icon-button" aria-label="Copiar código corrigido" title="Copiar código corrigido" disabled={!result} onClick={async () => { try { await navigator.clipboard.writeText(result!.patched_code); setNotice('Código copiado. Revise antes de usar.') } catch { setError('Não foi possível copiar. Use o download do código.') } }}><Copy size={14} /></button></div>}>Code diff</PanelTitle><div className="diff-file"><FileCode2 size={14} /><span>{demo ? 'agente_clinico.py' : file?.name || 'agente.py'}</span>{result && <span className="diff-stat"><span>+{result.patched_code.split('\n').length}</span><span>−{result.original_code.split('\n').length}</span></span>}<span className="diff-file-state">{result ? demo ? 'Exemplo demonstrativo' : 'Patch recebido' : 'Preview do código de referência'}</span></div><div className={`diff-columns ${unified ? 'unified' : ''}`}><div className="code-pane"><div className="code-pane-title"><span className="mini-dot red" />Original<span>ANTES</span></div><Code code={result?.original_code || originalCode} kind="before" showChanges={!!result} /></div><div className="code-pane"><div className="code-pane-title"><span className={`mini-dot ${result ? 'green' : ''}`} />{result ? 'Código blindado' : 'Correção automática'}<span>DEPOIS</span></div>{result ? <Code code={result.patched_code} kind="after" showChanges /> : <div className="code-wait"><div><Sparkles size={25} strokeWidth={1.3} /></div><h3>O próximo commit é mais seguro.</h3><p>O código corrigido aparecerá aqui<br />após a etapa de auto-patch.</p><span><LockKeyhole size={11} />Aguardando auditoria</span></div>}</div></div><div className="diff-footer"><span><CheckCheck size={13} />{result ? demo ? 'Validação AST simulada · revise o exemplo antes de usar' : 'Código recebido do back-end · revisão humana recomendada' : 'Correção guiada por evidências de segurança'}</span><span className="small-mono">PYTHON</span></div></section>
+
+            <section className="export-bar"><div className="export-label"><div><Download size={17} /></div><span><strong>Da evidência à ação</strong><small>{result ? demo ? 'Exporte os artefatos demonstrativos.' : 'Seus resultados estão prontos para exportar.' : 'Os artefatos serão liberados ao concluir.'}</small></span></div><div className="export-actions"><button className="button secondary" disabled={!result} onClick={() => { if (result) { download(result.patched_code, demo ? 'agente_blindado_exemplo_demo.py' : 'agente_blindado.py', 'text/x-python;charset=utf-8'); setNotice(demo ? 'Exemplo demonstrativo exportado. Não é o patch do arquivo enviado.' : 'Código exportado. Revise antes de usar.') } }}><FileCode2 size={15} />Baixar Código Blindado <span>(.py)</span></button><button className="button secondary" disabled={!result || pdfBusy} onClick={() => void pdf()}>{pdfBusy ? <LoaderCircle size={15} className="spin" /> : <FileText size={15} />}Baixar Relatório PDF</button></div></section>
+          </div>
+        </div>
+        <footer className="page-footer"><span><ShieldCheck size={13} />Projetado para proteger o próximo agente.</span><div><span>React + LangGraph ready</span><span>·</span><a href="https://app.devin.ai/sessions/ec95761e0ed24b8c83011a411fa09642" target="_blank" rel="noreferrer">Solicitar alteração<ArrowUpRight size={12} /></a></div></footer>
+      </main>
+    </div>
+
+    {notice && <div className="toast" role="status"><CheckCircle2 size={17} />{notice}<button className="icon-button" aria-label="Fechar notificação" onClick={() => setNotice('')}><X size={14} /></button></div>}
+    <dialog ref={dialog} className="modal" onCancel={() => setModal(null)} onClick={e => { if (e.target === dialog.current) setModal(null) }}><div className="modal-heading"><div><span className="eyebrow">SENTINEL WORKSPACE</span><h2>{modal === 'help' ? 'Seu pipeline, de ponta a ponta.' : 'Conecte seu motor de auditoria.'}</h2></div><button className="icon-button" aria-label="Fechar janela" onClick={() => setModal(null)}><X size={19} /></button></div>{modal === 'settings' ? <form onSubmit={configure} key={mode + backend}><p className="modal-intro">A demo funciona sem serviços externos. Para uma auditoria real, conecte o back-end do seu time.</p><label className="radio-option"><input type="radio" name="mode" value="demo" defaultChecked={demo} /><span><strong>Modo demonstrativo</strong><small>Pipeline simulado, dados sintéticos e patch de referência.</small></span><FlaskConical size={19} /></label><label className="radio-option"><input type="radio" name="mode" value="live" defaultChecked={!demo} /><span><strong>Back-end real</strong><small>Receba eventos e resultados do motor LangGraph.</small></span><Radio size={19} /></label><label className="field-label" htmlFor="backend">URL base do back-end</label><input id="backend" name="backend" className="text-input" type="url" placeholder="https://seu-backend.exemplo.com" defaultValue={backend} /><p className="field-hint">Precisa permitir CORS para a origem deste dashboard. Sem chaves na URL.</p><details className="contract"><summary>Contrato de integração<ChevronDown size={14} /></summary><p>Alvo clínico: <code>POST /api/audit</code> com <code>{'{"target":"/target/chat"}'}</code>.<br />Upload: <code>POST /api/audit/upload</code>, multipart, campo <code>file</code>.</p><p>Resposta: JSON final ou SSE com eventos JSON <code>step</code> (0–3), <code>log</code>, <code>finding</code> e <code>complete</code>. Consulte o README para o esquema. As rotas de auditoria são um contrato sugerido; adapte ao seu motor.</p><p>O front-end não dispara payloads diretamente, não valida AST e não aplica gates no Git. Essas operações são responsabilidade do back-end.</p></details>{error && <p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="button subtle" onClick={() => setModal(null)}>Cancelar</button><button className="button primary" type="submit"><Check size={15} />Salvar configuração</button></div></form> : <div className="help-content"><p>Acompanhe as quatro etapas na coluna esquerda. Selecione o agente clínico ou um arquivo Python e clique em <strong>Auditar Agente</strong>.</p>{stages.map((s, i) => <div className="help-step" key={s.title}><span>0{i + 1}</span><div><strong>{s.title}</strong><p>{s.detail}.</p></div></div>)}<p>Ao concluir, explore as vulnerabilidades, compare o código e exporte o relatório PDF. Use <strong>Resetar Demo</strong> para limpar todos os resultados locais; ele não reseta o servidor remoto.</p><div className="help-warning"><FlaskConical size={19} /><p>No modo demo, scores, ataques, validação AST e bloqueios são simulados. O upload não é analisado: a demonstração usa o agente de referência. Nenhuma defesa demonstrativa substitui revisão ou testes reais.</p></div><button className="button primary" onClick={() => setModal(null)}>Entendi<ArrowRight size={15} /></button></div>}</dialog>
+  </div>
+}
