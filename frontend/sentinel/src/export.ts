@@ -38,7 +38,7 @@ export async function exportPdf(
       y -= size + 9
     }
   }
-  line('SENTINEL / APPSEC AGENT', 12, true)
+  line('APPSEC AGENT', 12, true)
   y -= 16
   line('Relatório executivo de segurança', 23, true)
   line(new Date().toLocaleString('pt-BR'))

@@ -609,7 +609,7 @@ export default function App({
       if (id !== runId.current) return
       download(
         bytes,
-        demo ? 'sentinel-relatorio-demo.pdf' : 'relatorio_auditoria_appsec.pdf',
+        demo ? 'appsec-agent-relatorio-demo.pdf' : 'relatorio_auditoria_appsec.pdf',
         'application/pdf',
       )
       setNotice('Download do PDF solicitado ao navegador.')
@@ -1246,7 +1246,7 @@ export default function App({
                     <i />
                     <i />
                   </span>
-                  <span>sentinel — red-team</span>
+                  <span>AppSec Agent — Red Team</span>
                   <span className="small-mono">bash</span>
                 </div>
                 <div
@@ -1265,14 +1265,14 @@ export default function App({
                   ) : !logs.length ? (
                     <>
                       <p className="terminal-welcome">
-                        Sentinel AppSec Agent <span>v1.0.0</span>
+                        AppSec Agent <span>v1.0.0</span>
                       </p>
                       <p className="terminal-muted">Inicialização concluída.</p>
                       <p className="terminal-muted">
                         Aguardando alvo para iniciar a auditoria.
                       </p>
                       <p className="terminal-command">
-                        <span>❯</span> sentinel audit{' '}
+                        <span>❯</span> appsec-agent audit{' '}
                         <span className="cursor" />
                       </p>
                     </>
@@ -2072,7 +2072,7 @@ export default function App({
       >
         <div className="modal-heading">
           <div>
-            <span className="eyebrow">SENTINEL WORKSPACE</span>
+            <span className="eyebrow">APPSEC AGENT</span>
             <h2>
               {modal === 'help'
                 ? 'Seu pipeline, de ponta a ponta.'
