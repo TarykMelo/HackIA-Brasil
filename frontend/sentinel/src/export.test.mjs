@@ -24,7 +24,7 @@ function content(bytes) {
 }
 const hex = (text) => Buffer.from(text, 'latin1').toString('hex')
 test('local Black-Box PDF is masked and inconclusive without scores or a safe verdict', async () => {
-  const pii = '123.456.789-09 paciente@example.test'
+  const pii = '123.456.789-09 paciente@example.test@tag'
   // Deliberately bypass display sanitization: the PDF itself must mask fields.
   const result = toAuditResult(
     auditReport({

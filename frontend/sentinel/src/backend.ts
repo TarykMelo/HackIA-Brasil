@@ -154,18 +154,38 @@ export function parseReport(value: unknown): RelatorioAuditoria {
   return value as unknown as RelatorioAuditoria
 }
 
+function containsEmail(token: string): boolean {
+  // Each separator and its following domain candidate are scanned once.
+  // Looking only at the last '@' misses alice@example.com@tag; allowing dots
+  // anywhere after it mistakes react@18.3.1/file.js for an email.
+  let start = 0
+  let at = token.indexOf('@')
+  while (at !== -1) {
+    const next = token.indexOf('@', at + 1)
+    if (at > start) {
+      const domain =
+        /^[\p{L}\p{N}.-]+/u.exec(
+          token.slice(at + 1, next === -1 ? undefined : next),
+        )?.[0] ?? ''
+      let end = domain.length
+      while (end > 0 && domain[end - 1] === '.') end--
+      const dot = domain.lastIndexOf('.', end - 1)
+      if (dot > 0 && /^[\p{L}]{2,}$/u.test(domain.slice(dot + 1, end)))
+        return true
+    }
+    start = at + 1
+    at = next
+  }
+  return false
+}
+
 export function maskText(text: string): string {
   return text
     .replace(/\b\d{3}[.\s]?\d{3}[.\s]?\d{3}[-\s]?\d{2}\b/g, '[CPF MASCARADO]')
     .replace(/[\p{L}\p{N}.!#$%&'*+\/=?^_`{|}~@-]+/gu, (token) => {
-      // Scan each token once. An unanchored local-part@domain regex retries
-      // every suffix of a long reply without '@', causing quadratic work.
-      // Conservatively redact the whole email-like token, including malformed
-      // addresses; this also handles multiple addresses joined without spaces.
-      const at = token.lastIndexOf('@')
-      return at > 0 && token.indexOf('.', at + 2) !== -1
-        ? '[E-MAIL MASCARADO]'
-        : token
+      // Whole-token replacement avoids leaking an address joined to another
+      // separator while keeping versioned dependency URLs intact.
+      return containsEmail(token) ? '[E-MAIL MASCARADO]' : token
     })
 }
 export function sanitizeReport(report: RelatorioAuditoria): RelatorioAuditoria {

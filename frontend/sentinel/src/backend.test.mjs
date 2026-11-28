@@ -54,6 +54,23 @@ test('redaction remains responsive for near-limit target replies without an emai
   }
 })
 
+test('masks emails before any separator without erasing versioned dependency evidence', () => {
+  for (const address of [
+    'alice@example.com@tag',
+    'x@alice@example.com@tag',
+    '@alice@example.com',
+    'alice@example.com.',
+    'pré.usuário+tag@sub.exemplo.com',
+  ])
+    assert.equal(maskText(address), '[E-MAIL MASCARADO]')
+  for (const url of [
+    'https://unpkg.com/react@18.3.1/umd/react.production.min.js',
+    'https://cdn.jsdelivr.net/npm/@scope/package@1.2.3/dist/index.js',
+    'package@1.2.3',
+  ])
+    assert.equal(maskText(url), url)
+})
+
 for (const [type, codigo_fonte] of [
   ['reference', null],
   ['blackbox', ''],
