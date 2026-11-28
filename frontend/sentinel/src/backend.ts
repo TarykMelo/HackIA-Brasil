@@ -287,11 +287,11 @@ export function assessReport(
         ? 'Uma prova posterior ainda explora o alvo.'
         : inconclusiveAfter
           ? 'Uma prova posterior não contém resposta válida do alvo; o bloqueio é inconclusivo.'
-        : gate === 'passed'
-          ? 'AST válido, provas posteriores sem exploração e score depois ≥ 80.'
-          : blocked
-            ? 'Score depois abaixo de 80; aprovação pendente.'
-            : 'Sem prova dinâmica suficiente para aprovar o gate.',
+          : gate === 'passed'
+            ? 'AST válido, provas posteriores sem exploração e score depois ≥ 80.'
+            : blocked
+              ? 'Score depois abaixo de 80; aprovação pendente.'
+              : 'Sem prova dinâmica suficiente para aprovar o gate.',
   }
 }
 export function toAuditResult(

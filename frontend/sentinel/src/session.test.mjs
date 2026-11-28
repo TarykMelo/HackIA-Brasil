@@ -170,10 +170,29 @@ test('v2 restores audit type/target and masked proof data but never authorizatio
 })
 test('repeated session saves and restores preserve nested /chat endpoints without normalization drift', () => {
   let stored
-  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: {
-    getItem: () => stored, setItem: (_key, value) => { stored = value }, removeItem() {},
-  } })
-  const snapshot = { state: 'ready', step: -1, findings: [], result: null, logs: [], mode: 'live', backend: 'https://backend.example', targetName: '/target/chat', elapsed: 0, auditType: 'reference', targetUrl: 'https://example.test/services/chat/chat/' }
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: {
+      getItem: () => stored,
+      setItem: (_key, value) => {
+        stored = value
+      },
+      removeItem() {},
+    },
+  })
+  const snapshot = {
+    state: 'ready',
+    step: -1,
+    findings: [],
+    result: null,
+    logs: [],
+    mode: 'live',
+    backend: 'https://backend.example',
+    targetName: '/target/chat',
+    elapsed: 0,
+    auditType: 'reference',
+    targetUrl: 'https://example.test/services/chat/chat/',
+  }
   for (let i = 0; i < 3; i++) {
     assert.equal(saveSession(snapshot), true)
     const restored = readSession()

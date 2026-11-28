@@ -40,7 +40,10 @@ test('redaction remains responsive for near-limit target replies without an emai
   let timer
   try {
     const checks = await new Promise((resolve, reject) => {
-      timer = setTimeout(() => reject(new Error('Redaction stalled on a target reply')), 5000)
+      timer = setTimeout(
+        () => reject(new Error('Redaction stalled on a target reply')),
+        5000,
+      )
       worker.once('message', resolve)
       worker.once('error', reject)
     })
@@ -82,10 +85,17 @@ for (const [type, codigo_fonte] of [
 test('normalizes a nested chat endpoint exactly once when constructing the request', async () => {
   const targetUrl = 'https://example.test/services/chat/chat/'
   globalThis.fetch = async (_url, init) => {
-    assert.equal(JSON.parse(init.body).target_url + '/chat', targetUrl.replace(/\/$/, ''))
+    assert.equal(
+      JSON.parse(init.body).target_url + '/chat',
+      targetUrl.replace(/\/$/, ''),
+    )
     return Response.json(auditReport())
   }
-  await runRemote('https://backend.example', { type: 'reference', targetUrl, authorized: true }, signal())
+  await runRemote(
+    'https://backend.example',
+    { type: 'reference', targetUrl, authorized: true },
+    signal(),
+  )
 })
 test('upload uses only the file multipart field, validates content, and leaves Content-Type to fetch', async () => {
   const file = new File(['# source'], 'agente.py')
@@ -350,8 +360,15 @@ test('White-Box gate requires AST, backend blocking flag, nonempty clean post pr
   assert.equal(assessReport(auditReport(), 'upload').proofBlocked, true)
 })
 test('failed or missing retest responses never prove blocking despite positive AST/score/flags', () => {
-  for (const resposta_agente of ['None', '   ', "{'detail': 'sandbox error'}", '{"detail":"failed"}']) {
-    const report = auditReport({ provas_ataque_depois: [attackProof({ resposta_agente })] })
+  for (const resposta_agente of [
+    'None',
+    '   ',
+    "{'detail': 'sandbox error'}",
+    '{"detail":"failed"}',
+  ]) {
+    const report = auditReport({
+      provas_ataque_depois: [attackProof({ resposta_agente })],
+    })
     const assessment = assessReport(report, 'reference')
     assert.equal(assessment.gate, 'pending')
     assert.equal(assessment.proofBlocked, false)

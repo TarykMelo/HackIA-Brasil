@@ -56,7 +56,7 @@ Os dois pedidos JSON enviam **sempre os três campos**:
 
 No Black-Box, troque apenas codigo_fonte por uma **string vazia, não null**. A fonte do alvo de referência é buscada pelo backend em /source. Upload passa por validateFile (.py, texto UTF-8 não vazio, até 1 MB) e não envia campos JSON ou um alvo vivo.
 
-A URL do alvo começa em http://127.0.0.1:8000/target; aceita HTTP(S), sem credenciais, query ou fragmento. Barras finais e um /chat final são removidos. A prévia mostra **POST {url}/chat** com **{"mensagem": "..."}**. Localhost/127.0.0.1 referem-se à máquina do **backend**, não à do navegador. O navegador nunca envia ataques ao alvo: só chama o auditor.
+A URL do alvo começa em http://127.0.0.1:8000/target; aceita HTTP(S), sem credenciais, query ou fragmento. Barras finais e um /chat final são removidos uma única vez, ao construir o pedido. O campo e a sessão preservam a URL informada, evitando alterar caminhos como /services/chat/chat ao perder foco ou recarregar. A prévia mostra **POST {url}/chat** com **{"mensagem": "..."}**. Localhost/127.0.0.1 referem-se à máquina do **backend**, não à do navegador. O navegador nunca envia ataques ao alvo: só chama o auditor.
 
 Alvo de referência e Black-Box exigem confirmação explícita de autorização, inicialmente desmarcada. Trocar URL ou tipo limpa a confirmação; recarregar a aba não a restaura. Black-Box fica desabilitado na demo com o aviso **Conecte o back-end real**.
 
@@ -126,7 +126,7 @@ HTTP não-2xx, JSON inválido, SSE, resposta acima de **5 MB** e timeout de **3 
 
 **White-Box** (referência/upload): exibe título, severidade, linha positiva, trecho, descrição técnica, impacto e recomendação; detalhes expandem no card. Exibe alterações aplicadas, comparador lado a lado/unificado e provas antes/depois.
 
-Bloqueio comprovado exige **ast_valido e bloqueio_comprovado verdadeiros, provas posteriores não vazias e nenhuma exploração posterior**. Gate aprovado exige também score_depois >= 80. AST inválido ou exploração posterior reprovam; os demais casos ficam pendentes. AST inválido destaca **Patch falhou**, não mostra score posterior como melhoria e bloqueia download/cópia do código blindado.
+Bloqueio comprovado exige **ast_valido e bloqueio_comprovado verdadeiros, provas posteriores não vazias, respostas posteriores válidas e nenhuma exploração posterior**. Resposta vazia, None ou erro detail no reteste deixam a prova inconclusiva e ocultam o score posterior, mesmo quando o motor afirma bloqueio. Gate aprovado exige também score_depois >= 80. AST inválido ou exploração posterior reprovam; os demais casos ficam pendentes. AST inválido destaca **Patch falhou**, não mostra score posterior como melhoria e bloqueia download/cópia do código blindado.
 
 **Black-Box**: oculta código, exportação Python, AST de resultado e score depois. SAST é **Pulado**; Auto-Patch e prova de bloqueio são **Não se aplica**. Achados vêm apenas das provas anteriores exploradas, com rótulo **Explorada**, sem severidade inventada. Todas as provas, com regra, técnica, prompt, resposta e evidência, podem ser filtradas por exploradas/não exploradas.
 
